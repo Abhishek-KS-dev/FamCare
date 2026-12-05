@@ -1,3 +1,8 @@
+/**
+ * Barcode scanning screen supporting live webcam decoding via `@zxing/browser`,
+ * barcode image uploads, manual barcode entry, and quick test barcodes from Open Food Facts.
+ * Submits barcode requests to `api.analyzeWithAgent` and routes results to `App.tsx`.
+ */
 import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser';
 import {
   AlertCircle,
@@ -28,6 +33,14 @@ const LIVE_OFF_TEST_BARCODES = [
   { code: '0030000010204', label: 'Quaker Old Fashioned Oats' },
 ];
 
+/**
+ * Barcode Scanner screen displaying the live ZXing camera preview, image upload decoder,
+ * manual barcode input form, and sample Open Food Facts barcodes. Depends on `api.analyzeWithAgent`,
+ * `BrowserMultiFormatReader`, camera/error states, and `selectedMember` from `App.tsx`.
+ *
+ * @param props - Active `selectedMember`, `onAnalysisComplete` callback, and `onNavigate` helper.
+ * @returns JSX element for the Barcode Scanner view.
+ */
 export function BarcodeScannerSection({
   selectedMember,
   onAnalysisComplete,
@@ -45,6 +58,11 @@ export function BarcodeScannerSection({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
 
+  /**
+   * Stops any active ZXing webcam decoding stream and resets `cameraActive` state.
+   *
+   * @returns Nothing.
+   */
   const stopCamera = () => {
     try {
       controlsRef.current?.stop();
@@ -61,6 +79,13 @@ export function BarcodeScannerSection({
     };
   }, []);
 
+  /**
+   * Validates a 4–20 digit numeric barcode, calls `api.analyzeWithAgent` (`barcode_analysis`),
+   * flags missing products via `notFoundBarcode`, and forwards the completed report upward.
+   *
+   * @param codeToAnalyze - Raw barcode digits from camera scan, image decode, or manual input.
+   * @returns Promise resolving after the agent report is returned or an error is shown.
+   */
   const runBarcodeAnalysis = async (codeToAnalyze: string) => {
     const cleaned = codeToAnalyze.replace(/\s+/g, '').trim();
     if (!/^[0-9]{4,20}$/.test(cleaned)) {
@@ -92,6 +117,12 @@ export function BarcodeScannerSection({
     }
   };
 
+  /**
+   * Requests browser camera permission, waits briefly for the `<video>` element to mount,
+   * and starts continuous ZXing barcode scanning until a 4+ digit barcode is detected.
+   *
+   * @returns Promise resolving once the camera stream is attached or an error message is set.
+   */
   const startCamera = async () => {
     setCameraError(null);
     setError(null);
@@ -136,6 +167,13 @@ export function BarcodeScannerSection({
     }
   };
 
+  /**
+   * Decodes a barcode from a user-uploaded image file via `BrowserMultiFormatReader` and
+   * immediately triggers `runBarcodeAnalysis` when numeric digits are found.
+   *
+   * @param e - File input change event carrying the selected image.
+   * @returns Promise resolving after image decoding and cleanup finish.
+   */
   const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -163,6 +201,12 @@ export function BarcodeScannerSection({
     }
   };
 
+  /**
+   * Handles submission of the manual numeric barcode form.
+   *
+   * @param e - Form submission event.
+   * @returns Nothing; triggers `runBarcodeAnalysis` with `barcodeInput`.
+   */
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     void runBarcodeAnalysis(barcodeInput);

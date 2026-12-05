@@ -1,3 +1,8 @@
+/**
+ * Side-by-side Product Comparison screen. Lets users search Open Food Facts products
+ * or barcodes, queue 2–4 products with optional prices, and run `api.compareProducts`
+ * to view a comparison matrix and grouped Chart.js macronutrient bar chart.
+ */
 import {
   AlertTriangle,
   Loader2,
@@ -30,6 +35,14 @@ interface ComparisonSectionProps {
   onSelectMember: (id: string | null) => void;
 }
 
+/**
+ * Multi-product comparison workspace allowing 2–4 products to be searched (`api.lookupBarcode`
+ * or `api.searchProducts`), priced, and compared via `api.compareProducts` against a chosen
+ * family member's dietary profile. Syncs queued products and selected member with `App.tsx`.
+ *
+ * @param props - Queued `products`, household `members`, `selectedMemberId`, `currency`, and callbacks.
+ * @returns JSX element for the Product Comparison screen.
+ */
 export function ComparisonSection({
   products,
   members,
@@ -49,6 +62,13 @@ export function ComparisonSection({
   const [comparison, setComparison] = useState<AgentComparisonReport | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
 
+  /**
+   * Searches Open Food Facts by numeric barcode (`api.lookupBarcode`) or text keywords
+   * (`api.searchProducts`) and populates `searchResults` for adding to the tray.
+   *
+   * @param e - Search form submission event.
+   * @returns Promise resolving after search results or error text are updated.
+   */
   const handleSearch = async (e: FormEvent) => {
     e.preventDefault();
     const q = searchTerm.trim();
@@ -56,7 +76,6 @@ export function ComparisonSection({
     setSearchError(null);
     setSearching(true);
     try {
-      // If numeric barcode, do direct barcode lookup; otherwise search Open Food Facts
       if (/^[0-9]{4,20}$/.test(q)) {
         const res = await api.lookupBarcode(q);
         if (res.found && res.product) {
@@ -79,6 +98,12 @@ export function ComparisonSection({
     }
   };
 
+  /**
+   * Sends the 2–4 queued products and selected family member ID to `api.compareProducts`
+   * to generate the comparison matrix, key differences, and agent summary.
+   *
+   * @returns Promise resolving when `comparison` state is populated or an error is set.
+   */
   const handleRunComparison = async () => {
     if (products.length < 2) {
       setCompareError('Add at least 2 products to compare.');
@@ -99,36 +124,36 @@ export function ComparisonSection({
     }
   };
 
-  const chartColors = ['#15803D', '#0F766E', '#D97706', '#475569'];
+  const chartColors = ['#0f766e', '#059669', '#d97706', '#475569'];
 
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-medium text-[#4B5E53] mb-1">
+        <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-primary-700)] mb-1">
           Multi-Product Evaluation · Open Food Facts & Agent Comparison
         </p>
-        <h1 className="font-display text-2xl font-bold text-[#111C16]">Product Comparison</h1>
-        <p className="mt-1 text-sm text-[#4B5E53] max-w-2xl">
+        <h1 className="section-title">Product Comparison</h1>
+        <p className="mt-1 text-sm text-[var(--color-surface-600)] max-w-2xl">
           Select 2 to 4 products to compare ingredients, allergens, per-100g nutrition, optional store prices, and compatibility for a chosen family member.
         </p>
       </div>
 
       {/* Add Products via Live Open Food Facts Search */}
-      <div className="bg-white border border-[#E4EAE6] rounded-xl p-6 space-y-4">
+      <div className="card p-6 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <h2 className="font-display text-base font-semibold text-[#111C16]">
+          <h2 className="font-display text-base font-bold text-[var(--color-surface-900)]">
             1. Add Products to Compare ({products.length}/4)
           </h2>
 
           <div className="flex items-center gap-2 text-xs">
-            <label htmlFor="compare-member" className="text-[#5A6E62] whitespace-nowrap">
+            <label htmlFor="compare-member" className="text-[var(--color-surface-500)] font-medium whitespace-nowrap">
               Family member:
             </label>
             <select
               id="compare-member"
               value={selectedMemberId || ''}
               onChange={(e) => onSelectMember(e.target.value || null)}
-              className="px-3 py-1.5 border border-[#D4DFD8] rounded-lg bg-white text-xs text-[#111C16]"
+              className="input py-1.5 px-3 text-xs w-auto"
             >
               <option value="">None (Nutrition & Ingredients Only)</option>
               {members.map((m) => (
@@ -143,15 +168,16 @@ export function ComparisonSection({
         <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col sm:flex-row gap-2.5">
           <input
             type="text"
+            aria-label="Search Open Food Facts products"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search Open Food Facts by product name or barcode (e.g. chocolate biscuits, oat milk)"
-            className="flex-1 px-3.5 py-2 text-sm border border-[#D4DFD8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/25 focus:border-[#15803D]"
+            className="input flex-1"
           />
           <button
             type="submit"
             disabled={searching || products.length >= 4}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#111C16] hover:bg-[#1F2E26] disabled:opacity-50 text-white text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer"
+            className="btn-secondary whitespace-nowrap"
           >
             {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
             <span>Search Open Food Facts</span>
@@ -159,11 +185,11 @@ export function ComparisonSection({
         </form>
 
         {searchError && (
-          <p className="text-xs text-[#B91C1C]">{searchError}</p>
+          <p className="text-xs text-[var(--color-danger-700)] font-medium">{searchError}</p>
         )}
 
         {searchResults.length > 0 && (
-          <div className="divide-y divide-[#EDF2EE] border border-[#E4EAE6] rounded-lg max-h-60 overflow-y-auto">
+          <div className="divide-y divide-[var(--color-surface-100)] border border-[var(--color-surface-200)] rounded-xl max-h-64 overflow-y-auto">
             {searchResults.map((item) => {
               const alreadyAdded = products.some(
                 (p) => (p.barcode && item.barcode && p.barcode === item.barcode) || p.id === item.id
@@ -171,13 +197,13 @@ export function ComparisonSection({
               return (
                 <div
                   key={item.id}
-                  className="p-3 flex items-center justify-between gap-3 hover:bg-[#F8FAF9]"
+                  className="p-3 flex items-center justify-between gap-3 hover:bg-[var(--color-surface-50)] transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <ProductThumbnail src={item.imageUrl} alt={item.name} size="sm" />
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-[#111C16] truncate">{item.name}</p>
-                      <p className="text-xs text-[#5A6E62] truncate">
+                      <p className="text-sm font-semibold text-[var(--color-surface-900)] truncate">{item.name}</p>
+                      <p className="text-xs text-[var(--color-surface-500)] truncate">
                         {item.brand || 'Brand unavailable'}
                         {item.nutriScore ? ` · Nutri-Score ${item.nutriScore}` : ''}
                         {item.barcode ? ` · ${item.barcode}` : ''}
@@ -188,7 +214,7 @@ export function ComparisonSection({
                     type="button"
                     disabled={alreadyAdded || products.length >= 4}
                     onClick={() => onAddProduct(item)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#15803D] hover:bg-[#166534] disabled:opacity-45 text-white text-xs font-medium rounded-md whitespace-nowrap cursor-pointer"
+                    className="btn-primary text-xs py-1.5 px-3 whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{alreadyAdded ? 'Added' : 'Add'}</span>
@@ -201,34 +227,34 @@ export function ComparisonSection({
 
         {/* Selected Comparison Tray */}
         {products.length > 0 && (
-          <div className="pt-4 border-t border-[#EDF2EE] space-y-3">
+          <div className="pt-4 border-t border-[var(--color-surface-200)] space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
               {products.map((p) => (
                 <div
                   key={p.id}
-                  className="p-3.5 rounded-lg bg-[#F8FAF9] border border-[#E4EAE6] flex flex-col justify-between gap-3"
+                  className="p-3.5 rounded-xl bg-[var(--color-surface-50)] border border-[var(--color-surface-200)] flex flex-col justify-between gap-3"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#111C16] truncate">{p.name}</p>
-                      <p className="text-xs text-[#5A6E62] truncate">{p.brand || 'No brand listed'}</p>
+                      <p className="text-sm font-bold text-[var(--color-surface-900)] truncate">{p.name}</p>
+                      <p className="text-xs text-[var(--color-surface-500)] truncate">{p.brand || 'No brand listed'}</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => onRemoveProduct(p.id)}
                       aria-label={`Remove ${p.name}`}
-                      className="text-[#5A6E62] hover:text-[#B91C1C] cursor-pointer"
+                      className="p-1 text-[var(--color-surface-400)] hover:text-[var(--color-danger-700)] rounded-md cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-[#5A6E62] mb-1">
+                    <label className="block text-[11px] font-medium text-[var(--color-surface-600)] mb-1">
                       Optional Price ({currency})
                     </label>
                     <input
                       type="number"
-                      step="0.01"
+                      step="any"
                       min="0"
                       value={p.userPrice ?? ''}
                       onChange={(e) => {
@@ -236,15 +262,15 @@ export function ComparisonSection({
                         onUpdateProductPrice(p.id, v === '' ? null : Number(v));
                       }}
                       placeholder="Not entered"
-                      className="w-full px-2.5 py-1 bg-white font-mono tabular-nums text-xs border border-[#D4DFD8] rounded-md"
+                      className="input py-1 px-2.5 font-mono tabular-nums text-xs"
                     />
                   </div>
                 </div>
               ))}
             </div>
 
-            <div className="flex items-center justify-between pt-2">
-              <p className="text-xs text-[#5A6E62]">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <p className="text-xs text-[var(--color-surface-500)]">
                 {products.length < 2
                   ? 'Add at least 1 more product to run the comparison agent.'
                   : 'Ready to run side-by-side analysis.'}
@@ -253,7 +279,7 @@ export function ComparisonSection({
                 type="button"
                 disabled={products.length < 2 || comparing}
                 onClick={() => void handleRunComparison()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#15803D] hover:bg-[#166534] disabled:opacity-50 text-white text-sm font-medium rounded-lg whitespace-nowrap cursor-pointer"
+                className="btn-primary whitespace-nowrap"
               >
                 {comparing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Scale className="w-4 h-4" />}
                 <span>{comparing ? 'Comparing...' : 'Run Agent Comparison'}</span>
@@ -263,7 +289,7 @@ export function ComparisonSection({
         )}
 
         {compareError && (
-          <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B]">
+          <div role="alert" className="p-3 rounded-xl bg-[var(--color-danger-50)] border border-[var(--color-danger-200)] text-xs text-[var(--color-danger-700)]">
             {compareError}
           </div>
         )}
@@ -272,25 +298,24 @@ export function ComparisonSection({
       {/* Comparison Results */}
       {comparison && (
         <div className="space-y-6">
-          {/* Summary & Highlighted Differences */}
-          <div className="bg-white border border-[#E4EAE6] rounded-xl p-6 space-y-4">
+          <div className="card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-base font-semibold text-[#111C16]">
+              <h2 className="font-display text-base font-bold text-[var(--color-surface-900)]">
                 Comparison Summary & Key Differences
               </h2>
-              <span className="text-xs text-[#5A6E62]">
+              <span className="badge">
                 {comparison.memberName
                   ? `Screened for ${comparison.memberName}`
                   : 'No family profile selected'}
               </span>
             </div>
 
-            <p className="text-sm text-[#33463B] leading-relaxed">{comparison.agentSummary}</p>
+            <p className="text-sm text-[var(--color-surface-700)] leading-relaxed">{comparison.agentSummary}</p>
 
             {comparison.keyDifferences.length > 0 && (
-              <div className="pt-3 border-t border-[#EDF2EE]">
-                <p className="text-xs font-semibold text-[#111C16] mb-2">Highlighted Differences</p>
-                <ul className="list-disc pl-5 text-xs text-[#4B5E53] space-y-1">
+              <div className="pt-3 border-t border-[var(--color-surface-100)]">
+                <p className="text-xs font-bold text-[var(--color-surface-900)] mb-2">Highlighted Differences</p>
+                <ul className="list-disc pl-5 text-xs text-[var(--color-surface-600)] space-y-1">
                   {comparison.keyDifferences.map((d, i) => (
                     <li key={i}>{d}</li>
                   ))}
@@ -299,20 +324,19 @@ export function ComparisonSection({
             )}
           </div>
 
-          {/* Side-by-Side Comparison Matrix */}
-          <div className="bg-white border border-[#E4EAE6] rounded-xl overflow-hidden">
+          <div className="card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E4EAE6] bg-[#F8FAF9]">
-                    <th className="py-3.5 px-5 text-xs font-semibold text-[#5A6E62] w-44">Attribute</th>
+                  <tr className="border-b border-[var(--color-surface-200)]">
+                    <th className="py-3.5 px-5 text-xs font-semibold text-[var(--color-surface-600)] w-44">Attribute</th>
                     {comparison.items.map((it) => (
                       <th key={it.product.id} className="py-3.5 px-4 min-w-[200px]">
                         <div className="flex items-center gap-3">
                           <ProductThumbnail src={it.product.imageUrl} alt={it.product.name} size="sm" />
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[#111C16] truncate">{it.product.name}</p>
-                            <p className="text-xs font-normal text-[#5A6E62] truncate">
+                            <p className="text-sm font-bold text-[var(--color-surface-900)] truncate">{it.product.name}</p>
+                            <p className="text-xs font-normal text-[var(--color-surface-500)] truncate">
                               {it.product.brand || 'Brand unavailable'}
                             </p>
                           </div>
@@ -321,10 +345,10 @@ export function ComparisonSection({
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#EDF2EE] text-xs">
+                <tbody className="divide-y divide-[var(--color-surface-100)] text-xs">
                   {comparison.memberName && (
                     <tr>
-                      <td className="py-3 px-5 font-medium text-[#111C16]">
+                      <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)]">
                         Compatibility ({comparison.memberName})
                       </td>
                       {comparison.items.map((it) => {
@@ -332,18 +356,18 @@ export function ComparisonSection({
                         return (
                           <td key={it.product.id} className="py-3 px-4">
                             {c?.status === 'CONFLICT' ? (
-                              <span className="inline-flex items-center gap-1 font-semibold text-[#B91C1C]">
-                                <ShieldAlert className="w-4 h-4 shrink-0" />
+                              <span className="badge badge-danger">
+                                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                                 <span>{c.conflicts.length} Conflict(s)</span>
                               </span>
                             ) : c?.status === 'CAUTION_INCOMPLETE_DATA' ? (
-                              <span className="inline-flex items-center gap-1 font-semibold text-[#B45309]">
-                                <AlertTriangle className="w-4 h-4 shrink-0" />
+                              <span className="badge badge-warning">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                                 <span>Missing Ingredients</span>
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 font-semibold text-[#15803D]">
-                                <ShieldCheck className="w-4 h-4 shrink-0" />
+                              <span className="badge badge-success">
+                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                                 <span>No Known Conflicts</span>
                               </span>
                             )}
@@ -353,17 +377,21 @@ export function ComparisonSection({
                     </tr>
                   )}
                   <tr>
-                    <td className="py-3 px-5 font-medium text-[#111C16]">Nutri-Score</td>
+                    <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)]">Nutri-Score</td>
                     {comparison.items.map((it) => (
-                      <td key={it.product.id} className="py-3 px-4 font-mono font-semibold text-[#111C16]">
-                        {it.product.nutriScore || 'Unavailable'}
+                      <td key={it.product.id} className="py-3 px-4 font-mono font-bold text-[var(--color-surface-900)]">
+                        {it.product.nutriScore ? (
+                          <span className="badge badge-accent">{it.product.nutriScore}</span>
+                        ) : (
+                          'Unavailable'
+                        )}
                       </td>
                     ))}
                   </tr>
                   <tr>
-                    <td className="py-3 px-5 font-medium text-[#111C16]">Price (Entered)</td>
+                    <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)]">Price (Entered)</td>
                     {comparison.items.map((it) => (
-                      <td key={it.product.id} className="py-3 px-4 font-mono tabular-nums text-[#111C16]">
+                      <td key={it.product.id} className="py-3 px-4 font-mono tabular-nums text-[var(--color-surface-900)]">
                         {it.product.userPrice !== null && it.product.userPrice !== undefined
                           ? formatCurrency(it.product.userPrice, currency)
                           : 'Not entered'}
@@ -379,11 +407,11 @@ export function ComparisonSection({
                     { label: 'Sodium (g / 100g)', fn: (p: ProductData) => p.nutriments.sodium, unit: ' g' },
                   ].map((row) => (
                     <tr key={row.label}>
-                      <td className="py-3 px-5 font-medium text-[#111C16]">{row.label}</td>
+                      <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)]">{row.label}</td>
                       {comparison.items.map((it) => {
                         const val = row.fn(it.product);
                         return (
-                          <td key={it.product.id} className="py-3 px-4 font-mono tabular-nums text-[#111C16]">
+                          <td key={it.product.id} className="py-3 px-4 font-mono tabular-nums text-[var(--color-surface-800)]">
                             {val !== null ? `${val}${row.unit}` : 'Unavailable'}
                           </td>
                         );
@@ -391,9 +419,9 @@ export function ComparisonSection({
                     </tr>
                   ))}
                   <tr>
-                    <td className="py-3 px-5 font-medium text-[#111C16]">Detected Allergens</td>
+                    <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)]">Detected Allergens</td>
                     {comparison.items.map((it) => (
-                      <td key={it.product.id} className="py-3 px-4 text-[#4B5E53]">
+                      <td key={it.product.id} className="py-3 px-4 text-[var(--color-surface-600)]">
                         {it.ingredientAnalysis.detectedAllergens.length > 0
                           ? it.ingredientAnalysis.detectedAllergens.join(', ')
                           : it.ingredientAnalysis.ingredientsAvailable
@@ -403,9 +431,9 @@ export function ComparisonSection({
                     ))}
                   </tr>
                   <tr>
-                    <td className="py-3 px-5 font-medium text-[#111C16] align-top">Ingredients</td>
+                    <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)] align-top">Ingredients</td>
                     {comparison.items.map((it) => (
-                      <td key={it.product.id} className="py-3 px-4 text-[#4B5E53] align-top leading-relaxed">
+                      <td key={it.product.id} className="py-3 px-4 text-[var(--color-surface-600)] align-top leading-relaxed">
                         {it.product.ingredientsText
                           ? it.product.ingredientsText.slice(0, 180) +
                             (it.product.ingredientsText.length > 180 ? '…' : '')
@@ -418,9 +446,8 @@ export function ComparisonSection({
             </div>
           </div>
 
-          {/* Chart.js Grouped Nutrient Comparison */}
-          <div className="bg-white border border-[#E4EAE6] rounded-xl p-6">
-            <h3 className="font-display text-base font-semibold text-[#111C16] mb-4">
+          <div className="card p-6">
+            <h3 className="font-display text-base font-bold text-[var(--color-surface-900)] mb-4">
               Nutritional Comparison Chart (g per 100g)
             </h3>
             <div className="h-64">
@@ -437,17 +464,15 @@ export function ComparisonSection({
                       it.product.nutriments.fiber ?? 0,
                     ],
                     backgroundColor: chartColors[idx % chartColors.length],
-                    borderRadius: 4,
+                    borderRadius: 6,
                   })),
                 }}
                 options={{
                   responsive: true,
                   maintainAspectRatio: false,
-                  plugins: {
-                    legend: { position: 'bottom' },
-                  },
+                  plugins: { legend: { position: 'bottom' } },
                   scales: {
-                    y: { beginAtZero: true, grid: { color: '#EDF2EE' } },
+                    y: { beginAtZero: true, grid: { color: '#edf3ef' } },
                     x: { grid: { display: false } },
                   },
                 }}

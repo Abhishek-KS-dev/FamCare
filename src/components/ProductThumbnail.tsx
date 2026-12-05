@@ -1,3 +1,7 @@
+/**
+ * Reusable product thumbnail image component with a package-icon fallback when an image
+ * URL is missing or fails to load. Used in `FoodAnalysisSection`, `AlternativesSection`, and `ComparisonSection`.
+ */
 import { Package } from 'lucide-react';
 import { useState } from 'react';
 
@@ -7,6 +11,13 @@ interface ProductThumbnailProps {
   size?: 'sm' | 'md' | 'lg';
 }
 
+/**
+ * Renders a square product thumbnail at `'sm'`, `'md'`, or `'lg'` size, falling back
+ * to a clean package icon placeholder if `src` is absent or triggers a load error.
+ *
+ * @param props - `src` image URL, `alt` accessible text, and optional `size` (`'sm' | 'md' | 'lg'`).
+ * @returns JSX element displaying the thumbnail image or placeholder icon.
+ */
 export function ProductThumbnail({ src, alt, size = 'md' }: ProductThumbnailProps) {
   const [failed, setFailed] = useState(false);
 

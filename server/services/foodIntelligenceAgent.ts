@@ -1,3 +1,9 @@
+/**
+ * Central Food Intelligence Agent orchestrator powered by Gemini function calling with a
+ * full deterministic backend fallback. Coordinates product lookup, IFCT auto-matching,
+ * deterministic ingredient/nutrition/family checks, alternative search, and comparison.
+ * Connects `server/routes/api.ts` to `openFoodFacts.ts`, `ifct.ts`, and `deterministicRules.ts`.
+ */
 import { GoogleGenAI, Type, type Content, type FunctionDeclaration } from '@google/genai';
 import type {
   AgentAnalysisReport,
@@ -25,6 +31,12 @@ const AGENT_MODEL = process.env.GEMINI_AGENT_MODEL?.trim() || 'gemini-4-hydrogen
 const MAX_TOOL_CALLS = 8;
 const GEMINI_TURN_TIMEOUT_MS = 20000;
 
+/**
+ * Creates a configured Google Gemini SDK client when `GEMINI_API_KEY` is present and
+ * not the placeholder string; otherwise returns `null` to trigger deterministic mode.
+ *
+ * @returns `GoogleGenAI` client instance, or `null` if Gemini is unconfigured.
+ */
 export function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -195,6 +207,16 @@ interface AgentExecutionState {
   ifctMatchNote: string | null;
 }
 
+/**
+ * Server-side automatic nutrition fallback for manual food entries.
+ * Runs only when `taskType === 'manual_analysis'` and ALL 8 user-entered nutrition fields
+ * are `null` (so user-entered numbers are never overwritten). Searches IFCT 2017 and
+ * accepts the top match only when Fuse score <= 0.3, copying its per-100g nutrients.
+ *
+ * @param input - Agent input containing `taskType` and task options.
+ * @param state - Mutable agent execution state holding the active product and tool logs.
+ * @returns Nothing; updates `state.product` and `state.ifctMatchNote` in place if matched.
+ */
 function applyIfctFallback(input: RunAgentAnalysisInput, state: AgentExecutionState): void {
   if (input.taskType !== 'manual_analysis' || !state.product) {
     return;
@@ -259,6 +281,17 @@ function applyIfctFallback(input: RunAgentAnalysisInput, state: AgentExecutionSt
   }
 }
 
+/**
+ * Dispatches one tool call requested by Gemini (or the deterministic workflow), updates
+ * shared execution state, records a step log, and enforces the privacy barrier by returning
+ * only anonymized compatibility summaries (never raw family profile data) to Gemini.
+ *
+ * @param toolName - Name of the declared agent tool to run.
+ * @param args - Arguments supplied by Gemini or the fallback workflow.
+ * @param input - Original agent request context including the authorized `familyMember`.
+ * @param state - Mutable execution state shared across tool invocations in one analysis run.
+ * @returns JSON-serializable tool summary passed back to Gemini as a `functionResponse`.
+ */
 async function executeAgentTool(
   toolName: string,
   args: Record<string, unknown>,
@@ -268,6 +301,14 @@ async function executeAgentTool(
   const startedAt = Date.now();
   const reason = typeof args.reason === 'string' && args.reason.trim() ? args.reason.trim() : `Execute ${toolName}`;
 
+  /**
+   * Appends a timed execution step entry to `state.executionLogs` for UI transparency.
+   *
+   * @param status - Outcome status (`success`, `warning`, or `error`).
+   * @param inputSummary - Sanitized input fields logged for the step.
+   * @param outputSummary - Sanitized output fields logged for the step.
+   * @returns Nothing.
+   */
   const recordLog = (
     status: 'success' | 'warning' | 'error',
     inputSummary: Record<string, unknown>,
@@ -490,6 +531,14 @@ async function executeAgentTool(
   return unknownOut;
 }
 
+/**
+ * Builds a plain-English fallback summary paragraph from completed deterministic tool
+ * results when Gemini is unavailable, timed out, or returned empty text.
+ *
+ * @param state - Completed agent execution state containing product and check outputs.
+ * @param memberSelected - Whether a family member profile was selected for screening.
+ * @returns Concise multi-sentence summary string.
+ */
 function buildDeterministicSummary(state: AgentExecutionState, memberSelected: boolean): string {
   if (!state.productFound || !state.product) {
     return 'This barcode could not be located in Open Food Facts. Please capture the package label with the OCR Label Scanner or enter the item manually.';
@@ -538,6 +587,15 @@ function buildDeterministicSummary(state: AgentExecutionState, memberSelected: b
   return parts.join(' ');
 }
 
+/**
+ * Executes the standard food analysis pipeline sequentially on the backend without Gemini:
+ * 1) barcode lookup (if needed), 2) ingredient analysis, 3) nutrition check (+ IFCT fallback),
+ * 4) family compatibility check (if member selected), and 5) alternatives search on conflict or request.
+ *
+ * @param input - Analysis task parameters and selected family member.
+ * @param state - Mutable execution state populated step by step.
+ * @returns Promise that resolves once all applicable deterministic steps finish.
+ */
 async function runDeterministicWorkflow(
   input: RunAgentAnalysisInput,
   state: AgentExecutionState
@@ -600,6 +658,15 @@ async function runDeterministicWorkflow(
   }
 }
 
+/**
+ * Races an async promise against a millisecond timer so external LLM/API calls cannot
+ * hang indefinitely, clearing the timer as soon as either settles.
+ *
+ * @param promise - Async operation to bound.
+ * @param ms - Timeout duration in milliseconds.
+ * @param label - Human-readable operation label used in timeout error messages.
+ * @returns Resolved value of `promise` if it finishes before `ms`.
+ */
 export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -613,6 +680,15 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): 
   });
 }
 
+/**
+ * Entry point for single-product analysis (`barcode_analysis`, `ocr_analysis`, or `manual_analysis`).
+ * Runs a Gemini function-calling loop (up to `MAX_TOOL_CALLS`, 20s timeout per turn) with
+ * an anonymized task context (privacy barrier), enforces mandatory deterministic safety checks
+ * afterward, and automatically falls back to `runDeterministicWorkflow` if Gemini fails.
+ *
+ * @param input - Task type, barcode or client product payload, optional family member, and flags.
+ * @returns Complete `AgentAnalysisReport` including safety findings, warnings, and tool trace.
+ */
 export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Promise<AgentAnalysisReport> {
   const state: AgentExecutionState = {
     product: input.providedProduct ?? null,
@@ -847,6 +923,16 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
   };
 }
 
+/**
+ * Runs side-by-side comparison across 2 to 4 products: executes deterministic ingredient,
+ * nutrition, and family compatibility checks per item, derives metric extremes (lowest
+ * calories/sugar/fat/sodium/price, highest protein), and asks Gemini (using an anonymized
+ * brief without private health data) for a short narrative summary with deterministic fallback.
+ *
+ * @param products - Array of 2–4 normalized products to compare.
+ * @param familyMember - Optional selected family member for compatibility screening.
+ * @returns Complete `AgentComparisonReport` with per-item results, differences, and trace logs.
+ */
 // Example 4: Product Comparison via the Food Intelligence Agent
 export async function runFoodComparisonAgent(
   products: ProductData[],
@@ -910,6 +996,16 @@ export async function runFoodComparisonAgent(
 
   // Deterministic key differences across products
   const keyDifferences: string[] = [];
+  /**
+   * Finds the lowest and highest values for one numeric metric across compared items and
+   * adds a human-readable comparison sentence when values differ.
+   *
+   * @param label - Metric display name (e.g. `"sugars"`).
+   * @param unit - Unit suffix appended to numbers.
+   * @param getter - Accessor extracting the metric from a `ProductData` item.
+   * @param lowerIsBetter - `true` to highlight lowest value first; `false` for highest (e.g. protein).
+   * @returns Nothing; appends comparison text to `keyDifferences`.
+   */
   const compareMetric = (
     label: string,
     unit: string,

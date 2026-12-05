@@ -1,3 +1,8 @@
+/**
+ * Family Health Profiles screen for creating household groups and managing individual member
+ * allergies, dietary restrictions, avoided foods, and nutritional preferences.
+ * Connects to `api.createFamily`, `api.createMember`, `api.updateMember`, and `api.deleteMember`.
+ */
 import { Check, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, type FamilyMemberRecord, type FamilyRecord } from '../services/api.ts';
@@ -16,6 +21,34 @@ const COMMON_ALLERGIES = ['Peanut', 'Tree Nuts', 'Milk', 'Egg', 'Soy', 'Wheat', 
 const COMMON_RESTRICTIONS = ['Vegetarian', 'Vegan', 'Lactose Intolerance', 'Gluten Restriction', 'Dairy-Free', 'Halal', 'Kosher'];
 const COMMON_PREFERENCES = ['Low-Sugar', 'Low-Sodium', 'Low-Fat', 'Low-Calorie', 'High-Protein', 'High-Fiber'];
 
+const AVATAR_TONES = [
+  'bg-teal-100 text-teal-800 border-teal-200',
+  'bg-amber-100 text-amber-800 border-amber-200',
+  'bg-emerald-100 text-emerald-800 border-emerald-200',
+  'bg-sky-100 text-sky-800 border-sky-200',
+  'bg-rose-100 text-rose-800 border-rose-200',
+];
+
+/**
+ * Extracts 1–2 uppercase avatar initials from a person's display name.
+ *
+ * @param name - Full or single-word member name.
+ * @returns Up to two uppercase characters, or `'?'` if blank.
+ */
+function getInitials(name: string): string {
+  // Split on any run of whitespace (`\s+`) to handle multi-word names cleanly.
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+/**
+ * Converts a comma-separated input string into a trimmed array of non-empty items.
+ *
+ * @param text - Comma-delimited user input string.
+ * @returns Array of cleaned string tokens.
+ */
 function parseCommaList(text: string): string[] {
   return text
     .split(',')
@@ -23,6 +56,13 @@ function parseCommaList(text: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Adds or removes a preset tag inside a comma-separated text input string (case-insensitively).
+ *
+ * @param currentText - Existing comma-separated field value.
+ * @param item - Tag label to toggle on or off.
+ * @returns Updated comma-separated string with the tag added or removed.
+ */
 function toggleListItem(currentText: string, item: string): string {
   const list = parseCommaList(currentText);
   const exists = list.some((x) => x.toLowerCase() === item.toLowerCase());
@@ -32,6 +72,14 @@ function toggleListItem(currentText: string, item: string): string {
   return next.join(', ');
 }
 
+/**
+ * Manages household family groups and per-member health profiles (allergies, restrictions,
+ * avoided foods, and nutrition targets) with quick-toggle chips and a privacy notice.
+ * Depends on `families`, `members`, and `selectedMemberId` from `App.tsx`, plus family/member APIs.
+ *
+ * @param props - Family list, active family/member IDs, and state refresh/selection callbacks.
+ * @returns JSX element for the Family Health Profiles screen.
+ */
 export function FamilyProfilesSection({
   families,
   activeFamilyId,
@@ -56,6 +104,11 @@ export function FamilyProfilesSection({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  /**
+   * Clears the member creation/editing form back to empty defaults.
+   *
+   * @returns Nothing.
+   */
   const resetForm = () => {
     setEditingId(null);
     setName('');
@@ -66,6 +119,12 @@ export function FamilyProfilesSection({
     setNutritionalPreferences('');
   };
 
+  /**
+   * Loads an existing family member's saved profile fields into the editor form.
+   *
+   * @param m - Family member record selected for editing.
+   * @returns Nothing.
+   */
   const startEdit = (m: FamilyMemberRecord) => {
     setEditingId(m.id);
     setName(m.name);
@@ -78,6 +137,12 @@ export function FamilyProfilesSection({
     setNotice(null);
   };
 
+  /**
+   * Creates a new named family group via `api.createFamily` and switches active selection to it.
+   *
+   * @param e - Form submit event.
+   * @returns Promise that resolves after creating and reloading families.
+   */
   const handleCreateFamily = async (e: FormEvent) => {
     e.preventDefault();
     if (!newFamilyName.trim()) return;
@@ -96,6 +161,13 @@ export function FamilyProfilesSection({
     }
   };
 
+  /**
+   * Validates form inputs (name and 0–130 age bounds) and either creates a new family member
+   * (`api.createMember`) or updates an existing one (`api.updateMember`).
+   *
+   * @param e - Form submit event.
+   * @returns Promise that resolves once saved and parent state reloads.
+   */
   const handleSaveMember = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -140,6 +212,12 @@ export function FamilyProfilesSection({
     }
   };
 
+  /**
+   * Deletes a family member profile via `api.deleteMember` and clears selection if they were active.
+   *
+   * @param member - Member record to remove.
+   * @returns Promise that resolves once deletion and state reload finish.
+   */
   const handleDeleteMember = async (member: FamilyMemberRecord) => {
     setError(null);
     try {
@@ -158,37 +236,37 @@ export function FamilyProfilesSection({
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-medium text-[#4B5E53] mb-1">
+        <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-primary-700)] mb-1">
           Family Management · Privacy-Protected Profiles
         </p>
-        <h1 className="font-display text-2xl font-bold text-[#111C16]">Family Health Profiles</h1>
-        <p className="mt-1 text-sm text-[#4B5E53] max-w-2xl">
+        <h1 className="section-title">Family Health Profiles</h1>
+        <p className="mt-1 text-sm text-[var(--color-surface-600)] max-w-2xl">
           Create household groups and maintain independent dietary profiles. Select any member to automatically screen scanned products against their allergies and preferences.
         </p>
       </div>
 
       {/* Privacy Guarantee Notice */}
-      <div className="bg-white border border-[#E4EAE6] rounded-xl p-4 flex items-start gap-3 text-xs text-[#4B5E53]">
-        <ShieldCheck className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
+      <div className="card bg-[var(--color-primary-50)]/50 border-[var(--color-primary-200)] p-4 flex items-start gap-3 text-xs text-[var(--color-surface-700)]">
+        <ShieldCheck className="w-4 h-4 text-[var(--color-primary-700)] shrink-0 mt-0.5" />
         <p className="leading-relaxed">
-          <span className="font-semibold text-[#111C16]">Privacy & Safety Architecture:</span> FamCare never requests medical reports or sensitive clinical records. Family profiles are restricted to your authenticated account, evaluated strictly via deterministic backend rules, and never sent directly to external AI services.
+          <span className="font-bold text-[var(--color-surface-900)]">Privacy & Safety Architecture:</span> FamCare never requests medical reports or sensitive clinical records. Family profiles are restricted to your authenticated account, evaluated strictly via deterministic backend rules, and never sent directly to external AI services.
         </p>
       </div>
 
       {/* Family Group Selector & Creation */}
-      <div className="bg-white border border-[#E4EAE6] rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="card p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-[#5A6E62] mr-1">Family Group:</span>
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F2F6F3] rounded-lg">
+          <span className="text-xs font-semibold text-[var(--color-surface-600)] mr-1">Family Group:</span>
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--color-surface-100)] border border-[var(--color-surface-200)] rounded-xl">
             {families.map((fam) => (
               <button
                 key={fam.id}
                 type="button"
                 onClick={() => onSelectFamily(fam.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                   fam.id === activeFamilyId
-                    ? 'bg-white text-[#111C16] shadow-xs'
-                    : 'text-[#4B5E53] hover:text-[#111C16]'
+                    ? 'bg-white text-[var(--color-primary-800)] shadow-xs'
+                    : 'text-[var(--color-surface-600)] hover:text-[var(--color-surface-900)]'
                 }`}
               >
                 {fam.name}
@@ -200,15 +278,16 @@ export function FamilyProfilesSection({
         <form onSubmit={(e) => void handleCreateFamily(e)} className="flex items-center gap-2">
           <input
             type="text"
+            aria-label="New family group name"
             value={newFamilyName}
             onChange={(e) => setNewFamilyName(e.target.value)}
             placeholder="New family group name"
-            className="px-3 py-1.5 text-xs border border-[#D4DFD8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/25 focus:border-[#15803D]"
+            className="input py-1.5 px-3 text-xs w-48"
           />
           <button
             type="submit"
             disabled={creatingFamily || !newFamilyName.trim()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#111C16] hover:bg-[#1F2E26] disabled:opacity-50 text-white text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer"
+            className="btn-secondary text-xs py-1.5 px-3 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Group</span>
@@ -217,12 +296,12 @@ export function FamilyProfilesSection({
       </div>
 
       {error && (
-        <div className="p-3.5 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B]">
+        <div role="alert" className="p-3.5 rounded-xl bg-[var(--color-danger-50)] border border-[var(--color-danger-200)] text-xs text-[var(--color-danger-700)]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="p-3.5 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534]">
+        <div className="p-3.5 rounded-xl bg-[var(--color-success-50)] border border-[var(--color-success-200)] text-xs text-[var(--color-success-700)]">
           {notice}
         </div>
       )}
@@ -231,14 +310,14 @@ export function FamilyProfilesSection({
         {/* Existing Family Members List */}
         <div className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-semibold text-[#111C16]">
+            <h2 className="font-display text-base font-bold text-[var(--color-surface-900)]">
               Members ({members.length})
             </h2>
             {selectedMemberId && (
               <button
                 type="button"
                 onClick={() => onSelectMember(null)}
-                className="text-xs text-[#5A6E62] hover:text-[#111C16] cursor-pointer"
+                className="text-xs font-medium text-[var(--color-surface-500)] hover:text-[var(--color-surface-900)] cursor-pointer"
               >
                 Clear Active Selection
               </button>
@@ -246,45 +325,61 @@ export function FamilyProfilesSection({
           </div>
 
           {members.length === 0 ? (
-            <div className="bg-white border border-[#E4EAE6] rounded-xl p-8 text-center space-y-2">
-              <Users className="w-8 h-8 text-[#5A6E62] mx-auto" strokeWidth={1.5} />
-              <p className="text-sm font-medium text-[#111C16]">No family members in this group yet</p>
-              <p className="text-xs text-[#5A6E62]">
+            <div className="card p-8 text-center space-y-2.5">
+              <div className="w-12 h-12 rounded-2xl bg-[var(--color-surface-100)] text-[var(--color-surface-500)] flex items-center justify-center mx-auto">
+                <Users className="w-6 h-6" strokeWidth={1.6} />
+              </div>
+              <p className="text-sm font-semibold text-[var(--color-surface-900)]">No family members in this group yet</p>
+              <p className="text-xs text-[var(--color-surface-500)]">
                 Use the form on the right to add your first member profile (e.g., with Peanut allergy or Lactose intolerance).
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
-              {members.map((m) => {
+            <div className="space-y-3.5">
+              {members.map((m, idx) => {
                 const isSelected = m.id === selectedMemberId;
+                const avatarTone = AVATAR_TONES[idx % AVATAR_TONES.length];
                 return (
                   <div
                     key={m.id}
-                    className={`bg-white rounded-xl p-5 border transition-colors ${
-                      isSelected ? 'border-[#15803D] ring-1 ring-[#15803D]/20' : 'border-[#E4EAE6]'
+                    className={`card p-5 transition-all ${
+                      isSelected
+                        ? 'border-[var(--color-primary-500)] ring-2 ring-[var(--color-primary-500)]/15'
+                        : ''
                     }`}
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
-                      <div>
-                        <h3 className="font-display text-base font-semibold text-[#111C16]">
-                          {m.name}
-                          {m.age !== null && (
-                            <span className="font-normal text-sm text-[#5A6E62]"> · Age {m.age}</span>
-                          )}
-                        </h3>
-                        <p className="text-xs text-[#5A6E62] mt-0.5">
-                          {isSelected ? 'Active for product compatibility checks' : 'Available for selection'}
-                        </p>
+                    <div className="flex flex-wrap items-start justify-between gap-3 mb-3.5">
+                      <div className="flex items-center gap-3">
+                        <div
+                          className={`w-11 h-11 rounded-full border font-bold text-sm flex items-center justify-center shrink-0 ${
+                            isSelected
+                              ? 'bg-[var(--color-primary-700)] text-white border-[var(--color-primary-700)]'
+                              : avatarTone
+                          }`}
+                        >
+                          {getInitials(m.name)}
+                        </div>
+                        <div>
+                          <h3 className="font-display text-base font-bold text-[var(--color-surface-900)]">
+                            {m.name}
+                            {m.age !== null && (
+                              <span className="font-normal text-sm text-[var(--color-surface-500)]"> · Age {m.age}</span>
+                            )}
+                          </h3>
+                          <p className="text-xs text-[var(--color-surface-500)] mt-0.5">
+                            {isSelected ? 'Active for product compatibility checks' : 'Available for selection'}
+                          </p>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => onSelectMember(isSelected ? null : m.id)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap cursor-pointer ${
                             isSelected
-                              ? 'bg-[#15803D] text-white'
-                              : 'bg-[#F2F6F3] text-[#111C16] hover:bg-[#E4EAE6]'
+                              ? 'bg-[var(--color-primary-700)] text-white'
+                              : 'bg-[var(--color-surface-100)] text-[var(--color-surface-800)] hover:bg-[var(--color-surface-200)]'
                           }`}
                         >
                           {isSelected && <Check className="w-3.5 h-3.5" />}
@@ -294,7 +389,7 @@ export function FamilyProfilesSection({
                           type="button"
                           onClick={() => startEdit(m)}
                           aria-label={`Edit ${m.name}`}
-                          className="p-1.5 text-[#4B5E53] hover:text-[#111C16] hover:bg-[#F2F6F3] rounded-md cursor-pointer"
+                          className="p-1.5 text-[var(--color-surface-500)] hover:text-[var(--color-surface-900)] hover:bg-[var(--color-surface-100)] rounded-lg cursor-pointer"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
@@ -302,35 +397,51 @@ export function FamilyProfilesSection({
                           type="button"
                           onClick={() => void handleDeleteMember(m)}
                           aria-label={`Delete ${m.name}`}
-                          className="p-1.5 text-[#4B5E53] hover:text-[#B91C1C] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                          className="p-1.5 text-[var(--color-surface-500)] hover:text-[var(--color-danger-700)] hover:bg-[var(--color-danger-50)] rounded-lg cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 pt-3 border-t border-[#EDF2EE] text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 pt-3 border-t border-[var(--color-surface-100)] text-xs">
                       <div>
-                        <span className="font-medium text-[#111C16]">Food Allergies: </span>
-                        <span className={m.allergies.length > 0 ? 'text-[#B91C1C] font-medium' : 'text-[#5A6E62]'}>
-                          {m.allergies.length > 0 ? m.allergies.join(', ') : 'None'}
-                        </span>
+                        <span className="font-semibold text-[var(--color-surface-800)]">Food Allergies: </span>
+                        {m.allergies.length > 0 ? (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {m.allergies.map((a) => (
+                              <span key={a} className="badge badge-danger text-[10px] py-0 px-2">
+                                {a}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[var(--color-surface-500)]">None</span>
+                        )}
                       </div>
                       <div>
-                        <span className="font-medium text-[#111C16]">Dietary Restrictions: </span>
-                        <span className="text-[#4B5E53]">
-                          {m.dietaryRestrictions.length > 0 ? m.dietaryRestrictions.join(', ') : 'None'}
-                        </span>
+                        <span className="font-semibold text-[var(--color-surface-800)]">Dietary Restrictions: </span>
+                        {m.dietaryRestrictions.length > 0 ? (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {m.dietaryRestrictions.map((r) => (
+                              <span key={r} className="badge badge-primary text-[10px] py-0 px-2">
+                                {r}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[var(--color-surface-500)]">None</span>
+                        )}
                       </div>
                       <div>
-                        <span className="font-medium text-[#111C16]">Foods to Avoid: </span>
-                        <span className="text-[#4B5E53]">
+                        <span className="font-semibold text-[var(--color-surface-800)]">Foods to Avoid: </span>
+                        <span className="text-[var(--color-surface-600)]">
                           {m.foodsToAvoid.length > 0 ? m.foodsToAvoid.join(', ') : 'None'}
                         </span>
                       </div>
                       <div>
-                        <span className="font-medium text-[#111C16]">Nutritional Preferences: </span>
-                        <span className="text-[#4B5E53]">
+                        <span className="font-semibold text-[var(--color-surface-800)]">Nutritional Preferences: </span>
+                        <span className="text-[var(--color-surface-600)]">
                           {m.nutritionalPreferences.length > 0 ? m.nutritionalPreferences.join(', ') : 'None'}
                         </span>
                       </div>
@@ -343,19 +454,16 @@ export function FamilyProfilesSection({
         </div>
 
         {/* Add / Edit Member Form */}
-        <form
-          onSubmit={(e) => void handleSaveMember(e)}
-          className="lg:col-span-5 bg-white border border-[#E4EAE6] rounded-xl p-6 space-y-4"
-        >
+        <form onSubmit={(e) => void handleSaveMember(e)} className="lg:col-span-5 card p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-semibold text-[#111C16]">
+            <h2 className="font-display text-base font-bold text-[var(--color-surface-900)]">
               {editingId ? 'Edit Family Member' : 'Add Family Member'}
             </h2>
             {editingId && (
               <button
                 type="button"
                 onClick={resetForm}
-                className="inline-flex items-center gap-1 text-xs text-[#5A6E62] hover:text-[#111C16] cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-surface-500)] hover:text-[var(--color-surface-900)] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>Cancel</span>
@@ -365,41 +473,49 @@ export function FamilyProfilesSection({
 
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
-              <label className="block text-xs font-medium text-[#4B5E53] mb-1">Name *</label>
+              <label htmlFor="member-name" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
+                Name *
+              </label>
               <input
+                id="member-name"
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Maya"
-                className="w-full px-3 py-2 text-sm border border-[#D4DFD8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/25 focus:border-[#15803D]"
+                className="input"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#4B5E53] mb-1">Age (Opt.)</label>
+              <label htmlFor="member-age" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
+                Age (Opt.)
+              </label>
               <input
+                id="member-age"
                 type="number"
+                step="any"
                 min="0"
                 max="130"
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
                 placeholder="e.g. 9"
-                className="w-full px-3 py-2 font-mono tabular-nums text-sm border border-[#D4DFD8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/25 focus:border-[#15803D]"
+                className="input font-mono tabular-nums"
               />
             </div>
           </div>
 
           {/* Allergies */}
           <div>
-            <label className="block text-xs font-medium text-[#4B5E53] mb-1">
+            <label htmlFor="member-allergies" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
               Food Allergies (comma-separated)
             </label>
             <input
+              id="member-allergies"
               type="text"
               value={allergies}
               onChange={(e) => setAllergies(e.target.value)}
               placeholder="e.g. Peanut, Milk"
-              className="w-full px-3 py-2 text-sm border border-[#D4DFD8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/25 focus:border-[#15803D]"
+              className="input"
             />
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {COMMON_ALLERGIES.map((a) => {
@@ -409,10 +525,10 @@ export function FamilyProfilesSection({
                     key={a}
                     type="button"
                     onClick={() => setAllergies(toggleListItem(allergies, a))}
-                    className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                    className={`px-2 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#FEF2F2] border-[#FCA5A5] text-[#991B1B]'
-                        : 'bg-[#F8FAF9] border-[#E4EAE6] text-[#4B5E53] hover:border-[#15803D]'
+                        ? 'bg-[var(--color-danger-50)] border-[var(--color-danger-200)] text-[var(--color-danger-700)]'
+                        : 'bg-[var(--color-surface-50)] border-[var(--color-surface-200)] text-[var(--color-surface-700)] hover:border-[var(--color-primary-300)]'
                     }`}
                   >
                     {active ? '✓ ' : '+ '}
@@ -425,15 +541,16 @@ export function FamilyProfilesSection({
 
           {/* Dietary Restrictions */}
           <div>
-            <label className="block text-xs font-medium text-[#4B5E53] mb-1">
+            <label htmlFor="member-restrictions" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
               Dietary Restrictions (comma-separated)
             </label>
             <input
+              id="member-restrictions"
               type="text"
               value={dietaryRestrictions}
               onChange={(e) => setDietaryRestrictions(e.target.value)}
               placeholder="e.g. Vegetarian, Gluten Restriction"
-              className="w-full px-3 py-2 text-sm border border-[#D4DFD8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/25 focus:border-[#15803D]"
+              className="input"
             />
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {COMMON_RESTRICTIONS.map((r) => {
@@ -445,10 +562,10 @@ export function FamilyProfilesSection({
                     key={r}
                     type="button"
                     onClick={() => setDietaryRestrictions(toggleListItem(dietaryRestrictions, r))}
-                    className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                    className={`px-2 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#F0FDF4] border-[#86EFAC] text-[#166534]'
-                        : 'bg-[#F8FAF9] border-[#E4EAE6] text-[#4B5E53] hover:border-[#15803D]'
+                        ? 'bg-[var(--color-primary-50)] border-[var(--color-primary-200)] text-[var(--color-primary-800)]'
+                        : 'bg-[var(--color-surface-50)] border-[var(--color-surface-200)] text-[var(--color-surface-700)] hover:border-[var(--color-primary-300)]'
                     }`}
                   >
                     {active ? '✓ ' : '+ '}
@@ -461,29 +578,31 @@ export function FamilyProfilesSection({
 
           {/* Foods to Avoid */}
           <div>
-            <label className="block text-xs font-medium text-[#4B5E53] mb-1">
+            <label htmlFor="member-avoid" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
               Specific Foods / Ingredients to Avoid
             </label>
             <input
+              id="member-avoid"
               type="text"
               value={foodsToAvoid}
               onChange={(e) => setFoodsToAvoid(e.target.value)}
               placeholder="e.g. Palm oil, Caffeine, Aspartame"
-              className="w-full px-3 py-2 text-sm border border-[#D4DFD8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/25 focus:border-[#15803D]"
+              className="input"
             />
           </div>
 
           {/* Nutritional Preferences */}
           <div>
-            <label className="block text-xs font-medium text-[#4B5E53] mb-1">
+            <label htmlFor="member-prefs" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
               Nutritional Preferences (Optional)
             </label>
             <input
+              id="member-prefs"
               type="text"
               value={nutritionalPreferences}
               onChange={(e) => setNutritionalPreferences(e.target.value)}
               placeholder="e.g. Low-Sugar, Low-Sodium"
-              className="w-full px-3 py-2 text-sm border border-[#D4DFD8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#15803D]/25 focus:border-[#15803D]"
+              className="input"
             />
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {COMMON_PREFERENCES.map((p) => {
@@ -495,10 +614,10 @@ export function FamilyProfilesSection({
                     key={p}
                     type="button"
                     onClick={() => setNutritionalPreferences(toggleListItem(nutritionalPreferences, p))}
-                    className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                    className={`px-2 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#F0FDF4] border-[#86EFAC] text-[#166534]'
-                        : 'bg-[#F8FAF9] border-[#E4EAE6] text-[#4B5E53] hover:border-[#15803D]'
+                        ? 'bg-[var(--color-success-50)] border-[var(--color-success-200)] text-[var(--color-success-700)]'
+                        : 'bg-[var(--color-surface-50)] border-[var(--color-surface-200)] text-[var(--color-surface-700)] hover:border-[var(--color-primary-300)]'
                     }`}
                   >
                     {active ? '✓ ' : '+ '}
@@ -509,11 +628,7 @@ export function FamilyProfilesSection({
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full py-2.5 px-4 bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
-          >
+          <button type="submit" disabled={saving} className="btn-primary w-full py-2.5">
             <UserPlus className="w-4 h-4" />
             <span>{saving ? 'Saving...' : editingId ? 'Save Profile Changes' : 'Add Family Member'}</span>
           </button>

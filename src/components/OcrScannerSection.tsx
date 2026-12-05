@@ -1,3 +1,8 @@
+/**
+ * Package label scanner screen. Resizes uploaded photos on a canvas, extracts ingredients
+ * and per-100g nutrition via Gemini Vision (`api.extractLabel`) with an automatic local
+ * Tesseract.js + `parseOcrLabelText` fallback, and requires user verification before analysis.
+ */
 import {
   AlertCircle,
   AlertTriangle,
@@ -19,9 +24,15 @@ interface OcrScannerSectionProps {
 }
 
 /**
- * Downscale image via HTML Canvas to max 1280px on longest dimension and JPEG 0.8 quality.
- * Returns raw base64 data string (no data: prefix) and mimeType.
+ * Downscales a selected label image on an HTML Canvas so its longest side does not exceed
+ * `maxDim` (1280 px) and exports it as a JPEG (`quality` 0.8) base64 payload under the 1.5 MB limit.
+ *
+ * @param file - Image file selected or captured by the user.
+ * @param maxDim - Maximum width or height in pixels (defaults to 1280).
+ * @param quality - JPEG compression quality between 0 and 1 (defaults to 0.8).
+ * @returns Promise resolving with the stripped base64 string and `'image/jpeg'` MIME type.
  */
+// Downscale image via HTML Canvas...
 async function downscaleImage(file: File, maxDim = 1280, quality = 0.8): Promise<{ base64: string; mimeType: 'image/jpeg' }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -59,6 +70,15 @@ async function downscaleImage(file: File, maxDim = 1280, quality = 0.8): Promise
   });
 }
 
+/**
+ * OCR Label Scanner screen with photo upload/camera capture, AI-assisted label reading,
+ * fallback notice/unreadable-section warning banners, and a mandatory verification form.
+ * Depends on `api.extractLabel`, `api.analyzeWithAgent`, Tesseract `createWorker`,
+ * `parseOcrLabelText`, and `selectedMember` passed from `App.tsx`.
+ *
+ * @param props - Active `selectedMember` and `onAnalysisComplete` callback.
+ * @returns JSX element for the OCR Label Scanner section.
+ */
 export function OcrScannerSection({ selectedMember, onAnalysisComplete }: OcrScannerSectionProps) {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [ocrRunning, setOcrRunning] = useState(false);
@@ -93,6 +113,13 @@ export function OcrScannerSection({ selectedMember, onAnalysisComplete }: OcrSca
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /**
+   * Runs local on-device Tesseract.js OCR and `parseOcrLabelText` when Gemini Vision fails
+   * or is unavailable, populating the editable draft fields and setting `usedFallback` to true.
+   *
+   * @param file - Label photo file to recognize locally.
+   * @returns Promise resolving after Tesseract worker recognition and cleanup complete.
+   */
   const runTesseractFallback = async (file: File) => {
     setOcrStatus('Initializing Tesseract.js OCR fallback engine...');
     setOcrProgress(10);
@@ -133,6 +160,14 @@ export function OcrScannerSection({ selectedMember, onAnalysisComplete }: OcrSca
     }
   };
 
+  /**
+   * Handles image upload/capture: creates preview URL, downscales via `downscaleImage`,
+   * calls Gemini Vision (`api.extractLabel`) converting `sodiumMg` to grams (`/ 1000`),
+   * and falls back to `runTesseractFallback` if Gemini Vision throws or times out.
+   *
+   * @param e - File input change event.
+   * @returns Promise resolving when extraction and draft population complete.
+   */
   const handleImageSelected = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -176,7 +211,7 @@ export function OcrScannerSection({ selectedMember, onAnalysisComplete }: OcrSca
         setProtein(extraction.per100.protein !== null ? String(extraction.per100.protein) : '');
         setFat(extraction.per100.fat !== null ? String(extraction.per100.fat) : '');
         setSaturatedFat(extraction.per100.saturatedFat !== null ? String(extraction.per100.saturatedFat) : '');
-        // sodiumMg converted to grams per 100g (sodiumMg / 1000)
+        // Convert sodium from milligrams (mg) returned by Gemini Vision to grams (g) per 100g
         setSodium(
           extraction.per100.sodiumMg !== null
             ? String(Math.round((extraction.per100.sodiumMg / 1000) * 10000) / 10000)
@@ -207,6 +242,12 @@ export function OcrScannerSection({ selectedMember, onAnalysisComplete }: OcrSca
     }
   };
 
+  /**
+   * Converts a draft numeric input string into a non-negative finite number, or `null` when blank/invalid.
+   *
+   * @param v - Raw text value from a nutrition input field.
+   * @returns Parsed non-negative number, or `null`.
+   */
   const toOptNum = (v: string): number | null => {
     const trimmed = v.trim();
     if (!trimmed) return null;
@@ -214,6 +255,13 @@ export function OcrScannerSection({ selectedMember, onAnalysisComplete }: OcrSca
     return Number.isFinite(n) && n >= 0 ? n : null;
   };
 
+  /**
+   * Submits user-verified OCR fields (`source: 'ocr_verified'`, `verifiedByUser: true`) to
+   * `api.analyzeWithAgent` after confirming a product name and verification checkbox are checked.
+   *
+   * @param e - Form submission event.
+   * @returns Promise resolving after analysis completes or an error message is set.
+   */
   const handleAnalyze = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);

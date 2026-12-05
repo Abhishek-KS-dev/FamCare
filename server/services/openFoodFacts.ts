@@ -1,3 +1,9 @@
+/**
+ * Integration client for the Open Food Facts (OFF) public API (`world.openfoodfacts.org`).
+ * Fetches barcode product details and keyword/category search results, normalizes
+ * nutrition units, flags missing fields, and provides timeout/retry/cache protection.
+ * Used by `server/routes/api.ts` and `server/services/foodIntelligenceAgent.ts`.
+ */
 import type { ProductData, ProductNutriments } from '../types.ts';
 
 const OFF_BASE_URL = 'https://world.openfoodfacts.org';
@@ -23,6 +29,13 @@ interface RawOffProduct {
   nutriments?: Record<string, unknown>;
 }
 
+/**
+ * Safely parses a non-negative finite number from raw Open Food Facts nutrient values,
+ * rounding to 2 decimal places and returning `null` if absent or invalid.
+ *
+ * @param val - Raw value from Open Food Facts `nutriments` dictionary.
+ * @returns Rounded non-negative number, or `null` when unavailable.
+ */
 function parseFiniteNum(val: unknown): number | null {
   if (val === null || val === undefined || val === '') return null;
   const num = typeof val === 'number' ? val : Number(val);
@@ -30,6 +43,12 @@ function parseFiniteNum(val: unknown): number | null {
   return Math.round(num * 100) / 100;
 }
 
+/**
+ * Strips language prefixes (like `en:`) and replaces hyphens with spaces on Open Food Facts tags.
+ *
+ * @param tag - Raw Open Food Facts tag string (e.g. `"en:tree-nuts"`).
+ * @returns Human-readable tag string (e.g. `"tree nuts"`).
+ */
 function cleanOffTag(tag: string): string {
   return tag
     .replace(/^[a-z]{2}:/i, '')
@@ -37,6 +56,12 @@ function cleanOffTag(tag: string): string {
     .trim();
 }
 
+/**
+ * Validates that a product image URL uses `http:` or `https:` to prevent unsafe URI schemes.
+ *
+ * @param raw - Unknown URL string from Open Food Facts.
+ * @returns Sanitized URL string, or `null` if invalid or unsafe.
+ */
 function sanitizeHttpsUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -52,12 +77,23 @@ function sanitizeHttpsUrl(raw: unknown): string | null {
   }
 }
 
+/**
+ * Maps a raw Open Food Facts JSON product object into FamCare's standardized `ProductData`.
+ * Step 1: Extract energy (converting kJ to kcal via `/ 4.184` if kcal is absent).
+ * Step 2: Derive sodium from salt (`salt / 2.5`) or salt from sodium (`sodium * 2.5`) when one is missing.
+ * Step 3: Collect categories, ingredients, allergens, additives, Nutri-Score, and record any missing fields.
+ *
+ * @param raw - Raw product payload returned by Open Food Facts API v2 or search.
+ * @param fallbackBarcode - Barcode string used when `raw.code` is absent.
+ * @returns Normalized `ProductData` object with `source: 'open_food_facts'`.
+ */
 export function normalizeOpenFoodFactsProduct(raw: RawOffProduct, fallbackBarcode?: string): ProductData {
   const n = raw.nutriments || {};
 
   // Energy: prefer energy-kcal_100g, otherwise convert kJ if present
   let energyKcal = parseFiniteNum(n['energy-kcal_100g'] ?? n['energy-kcal']);
   if (energyKcal === null) {
+    // Convert kilojoules (kJ) to kilocalories (kcal) using standard 4.184 factor when kcal is missing
     const kj = parseFiniteNum(n['energy-kj_100g'] ?? n['energy_100g']);
     if (kj !== null) {
       energyKcal = Math.round((kj / 4.184) * 10) / 10;
@@ -66,6 +102,7 @@ export function normalizeOpenFoodFactsProduct(raw: RawOffProduct, fallbackBarcod
 
   let sodium = parseFiniteNum(n['sodium_100g']);
   let salt = parseFiniteNum(n['salt_100g']);
+  // Convert between salt and sodium using the standard dietary ratio (salt = sodium * 2.5)
   if (sodium === null && salt !== null) {
     sodium = Math.round((salt / 2.5) * 1000) / 1000;
   } else if (salt === null && sodium !== null) {
@@ -154,6 +191,13 @@ export function normalizeOpenFoodFactsProduct(raw: RawOffProduct, fallbackBarcod
   };
 }
 
+/**
+ * Looks up a single packaged food item in Open Food Facts by numeric barcode (4–20 digits)
+ * with a 12-second abort timeout.
+ *
+ * @param barcodeInput - Raw barcode string entered or scanned by the user.
+ * @returns Result object containing `found`, normalized `product` (or `null`), and optional `error`.
+ */
 export async function fetchProductByBarcode(barcodeInput: string): Promise<{
   found: boolean;
   product: ProductData | null;
@@ -212,74 +256,132 @@ export async function fetchProductByBarcode(barcodeInput: string): Promise<{
   }
 }
 
+// In-memory cache storing recent Open Food Facts search responses for 10 minutes to reduce external API latency
+interface CacheEntry {
+  data: { products: ProductData[]; queryUsed: string; error?: string };
+  expiresAt: number;
+}
+
+const searchCache = new Map<string, CacheEntry>();
+const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+/**
+ * Searches Open Food Facts by keyword query and optional category tag filter.
+ * Uses a 10-minute in-memory cache, combines `search_terms` with `categories` tags when present,
+ * and wraps the HTTP request in a 5-second timeout with 1 automatic retry on failure.
+ *
+ * @param query - Product keywords (e.g. `"oat biscuits"`).
+ * @param options - Optional `categoryTag` filter and `pageSize` (clamped between 5 and 30).
+ * @returns Normalized matching products, the query string used, and any non-fatal error message.
+ */
 export async function searchOpenFoodFactsProducts(
   query: string,
   options?: { categoryTag?: string | null; pageSize?: number }
 ): Promise<{ products: ProductData[]; queryUsed: string; error?: string }> {
   const cleanQuery = query.replace(/[^\w\s-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
   const pageSize = Math.min(Math.max(options?.pageSize ?? 20, 5), 30);
+  const cleanCategoryTag = options?.categoryTag
+    ? options.categoryTag.replace(/\s+/g, '-').toLowerCase()
+    : null;
 
-  if (!cleanQuery && !options?.categoryTag) {
+  if (!cleanQuery && !cleanCategoryTag) {
     return { products: [], queryUsed: '', error: 'Search query is empty.' };
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
-
-  try {
-    const params = new URLSearchParams({
-      search_simple: '1',
-      action: 'process',
-      json: '1',
-      page_size: String(pageSize),
-      fields:
-        'code,product_name,product_name_en,brands,categories,categories_tags,ingredients_text,ingredients_text_en,allergens_tags,allergens,additives_tags,nutriscore_grade,nutrition_grades,image_front_url,image_url,quantity,nutriments',
-    });
-
-    if (cleanQuery) {
-      params.set('search_terms', cleanQuery);
-    }
-    if (options?.categoryTag && !cleanQuery) {
-      params.set('tagtype_0', 'categories');
-      params.set('tag_contains_0', 'contains');
-      params.set('tag_0', options.categoryTag.replace(/\s+/g, '-').toLowerCase());
-    }
-
-    const url = `${OFF_BASE_URL}/cgi/search.pl?${params.toString()}`;
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': OFF_USER_AGENT,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      return {
-        products: [],
-        queryUsed: cleanQuery || options?.categoryTag || '',
-        error: `Open Food Facts search returned status ${res.status}.`,
-      };
-    }
-
-    const data = (await res.json()) as { products?: RawOffProduct[] };
-    const rawList = Array.isArray(data.products) ? data.products : [];
-
-    const normalized = rawList
-      .filter((p) => (p.product_name_en || p.product_name || '').trim().length > 0)
-      .map((p) => normalizeOpenFoodFactsProduct(p));
-
-    return {
-      products: normalized,
-      queryUsed: cleanQuery || options?.categoryTag || '',
-    };
-  } catch (err) {
-    const msg =
-      err instanceof Error && err.name === 'AbortError'
-        ? 'Open Food Facts search timed out.'
-        : 'Unable to reach Open Food Facts search service.';
-    return { products: [], queryUsed: cleanQuery || options?.categoryTag || '', error: msg };
-  } finally {
-    clearTimeout(timeout);
+  const cacheKey = `${cleanQuery}|${cleanCategoryTag || ''}|${pageSize}`;
+  const now = Date.now();
+  const cached = searchCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.data;
   }
+
+  const queryUsed = cleanQuery || cleanCategoryTag || '';
+
+  // Build params
+  const params = new URLSearchParams({
+    search_simple: '1',
+    action: 'process',
+    json: '1',
+    page_size: String(pageSize),
+    fields:
+      'code,product_name,product_name_en,brands,categories,categories_tags,ingredients_text,ingredients_text_en,allergens_tags,allergens,additives_tags,nutriscore_grade,nutrition_grades,image_front_url,image_url,quantity,nutriments',
+  });
+
+  if (cleanQuery) {
+    params.set('search_terms', cleanQuery);
+  }
+
+  // Use categoryTag together with search_terms instead of only when query is empty
+  if (cleanCategoryTag) {
+    params.set('tagtype_0', 'categories');
+    params.set('tag_contains_0', 'contains');
+    params.set('tag_0', cleanCategoryTag);
+  }
+
+  const url = `${OFF_BASE_URL}/cgi/search.pl?${params.toString()}`;
+
+  /**
+   * Executes the Open Food Facts search fetch with a 5-second timeout and recursive retry.
+   *
+   * @param attemptsLeft - Number of retry attempts remaining after a failed/timed-out request.
+   * @returns Normalized search result object (or error payload if all attempts fail).
+   */
+  // Helper with 5-second timeout and 1 retry
+  async function fetchWithTimeoutAndRetry(attemptsLeft: number): Promise<{ products: ProductData[]; queryUsed: string; error?: string }> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+
+    try {
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent': OFF_USER_AGENT,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        if (attemptsLeft > 0) {
+          clearTimeout(timeout);
+          return fetchWithTimeoutAndRetry(attemptsLeft - 1);
+        }
+        return {
+          products: [],
+          queryUsed,
+          error: `Open Food Facts search returned status ${res.status}.`,
+        };
+      }
+
+      const data = (await res.json()) as { products?: RawOffProduct[] };
+      const rawList = Array.isArray(data.products) ? data.products : [];
+
+      const normalized = rawList
+        .filter((p) => (p.product_name_en || p.product_name || '').trim().length > 0)
+        .map((p) => normalizeOpenFoodFactsProduct(p));
+
+      const result = {
+        products: normalized,
+        queryUsed,
+      };
+
+      // Cache successful response (or non-empty results) for 10 minutes
+      searchCache.set(cacheKey, { data: result, expiresAt: Date.now() + CACHE_TTL_MS });
+
+      return result;
+    } catch (err) {
+      if (attemptsLeft > 0) {
+        clearTimeout(timeout);
+        return fetchWithTimeoutAndRetry(attemptsLeft - 1);
+      }
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Open Food Facts search timed out (5s).'
+          : 'Unable to reach Open Food Facts search service.';
+      return { products: [], queryUsed, error: msg };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  return fetchWithTimeoutAndRetry(1);
 }

@@ -1,3 +1,8 @@
+/**
+ * Account & Configuration Settings screen for updating user name and currency, changing the
+ * account password, renaming or deleting family groups, and viewing backend service status.
+ * Connects to `api.updateProfile`, `api.updatePassword`, `api.updateFamily`, and `api.deleteFamily`.
+ */
 import { Database, KeyRound, Save, Trash2, UserCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, type AuthUser, type FamilyRecord, type HealthResponse } from '../services/api.ts';
@@ -10,6 +15,14 @@ interface SettingsSectionProps {
   onFamiliesChanged: () => Promise<void>;
 }
 
+/**
+ * Renders profile preferences, password rotation, family group management, and system
+ * integration status (`health`). Depends on `user`, `families`, and `health` props from `App.tsx`
+ * and persists edits via `api.updateProfile`, `api.updatePassword`, and family endpoints.
+ *
+ * @param props - Authenticated user, family groups, server health snapshot, and refresh callbacks.
+ * @returns JSX element for the Settings screen.
+ */
 export function SettingsSection({
   user,
   families,
@@ -33,6 +46,12 @@ export function SettingsSection({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
 
+  /**
+   * Saves updated display name and preferred currency via `api.updateProfile`.
+   *
+   * @param e - Form submit event.
+   * @returns Promise that resolves once the profile update completes.
+   */
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
     setProfileErr(null);
@@ -49,6 +68,12 @@ export function SettingsSection({
     }
   };
 
+  /**
+   * Submits the current and new password to `api.updatePassword` and clears both inputs on success.
+   *
+   * @param e - Form submit event.
+   * @returns Promise that resolves once password rotation finishes.
+   */
   const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault();
     setPassErr(null);
@@ -66,6 +91,12 @@ export function SettingsSection({
     }
   };
 
+  /**
+   * Renames a family group via `api.updateFamily` and refreshes family list state in `App.tsx`.
+   *
+   * @param id - ID of the family group to rename.
+   * @returns Promise that resolves once renamed and reloaded.
+   */
   const handleRenameFamily = async (id: string) => {
     if (!renameText.trim()) return;
     setFamilyErr(null);
@@ -79,6 +110,12 @@ export function SettingsSection({
     }
   };
 
+  /**
+   * Deletes a family group via `api.deleteFamily` and triggers `onFamiliesChanged`.
+   *
+   * @param id - ID of the family group to delete.
+   * @returns Promise that resolves once deleted and reloaded.
+   */
   const handleDeleteFamily = async (id: string) => {
     setFamilyErr(null);
     try {
@@ -92,49 +129,57 @@ export function SettingsSection({
   return (
     <div className="space-y-6 max-w-4xl">
       <div>
-        <p className="text-xs font-medium text-[#4B5E53] mb-1">Account & Configuration</p>
-        <h1 className="font-display text-2xl font-bold text-[#111C16]">Settings</h1>
-        <p className="mt-1 text-sm text-[#4B5E53]">
+        <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-primary-700)] mb-1">
+          Account & Configuration
+        </p>
+        <h1 className="section-title">Settings</h1>
+        <p className="mt-1 text-sm text-[var(--color-surface-600)]">
           Manage your profile, currency display, security credentials, and family groups.
         </p>
       </div>
 
       {/* User Profile */}
-      <form
-        onSubmit={(e) => void handleSaveProfile(e)}
-        className="bg-white border border-[#E4EAE6] rounded-xl p-6 space-y-4"
-      >
-        <h2 className="font-display text-base font-semibold text-[#111C16] flex items-center gap-2">
-          <UserCheck className="w-4 h-4 text-[#15803D]" />
+      <form onSubmit={(e) => void handleSaveProfile(e)} className="card p-6 space-y-4">
+        <h2 className="font-display text-base font-bold text-[var(--color-surface-900)] flex items-center gap-2">
+          <UserCheck className="w-4 h-4 text-[var(--color-primary-700)]" />
           <span>Profile Preferences</span>
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs font-medium text-[#4B5E53] mb-1">Full Name</label>
+            <label htmlFor="settings-name" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
+              Full Name
+            </label>
             <input
+              id="settings-name"
               type="text"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm border border-[#D4DFD8] rounded-lg"
+              className="input"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#4B5E53] mb-1">Email Address</label>
+            <label htmlFor="settings-email" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
+              Email Address
+            </label>
             <input
+              id="settings-email"
               type="email"
               disabled
               value={user.email}
-              className="w-full px-3.5 py-2 text-sm bg-[#F8FAF9] text-[#5A6E62] border border-[#E4EAE6] rounded-lg"
+              className="input"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#4B5E53] mb-1">Budget Currency</label>
+            <label htmlFor="settings-currency" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
+              Budget Currency
+            </label>
             <select
+              id="settings-currency"
               value={currency}
               onChange={(e) => setCurrency(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-[#D4DFD8] rounded-lg bg-white"
+              className="input"
             >
               <option value="USD">USD ($)</option>
               <option value="EUR">EUR (€)</option>
@@ -146,99 +191,93 @@ export function SettingsSection({
           </div>
         </div>
 
-        {profileErr && <p className="text-xs text-[#B91C1C]">{profileErr}</p>}
-        {profileMsg && <p className="text-xs text-[#166534]">{profileMsg}</p>}
+        {profileErr && <p className="text-xs text-[var(--color-danger-700)] font-medium">{profileErr}</p>}
+        {profileMsg && <p className="text-xs text-[var(--color-success-700)] font-medium">{profileMsg}</p>}
 
-        <button
-          type="submit"
-          disabled={profileSaving}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white text-xs font-medium rounded-lg cursor-pointer"
-        >
+        <button type="submit" disabled={profileSaving} className="btn-primary text-xs py-2 px-4">
           <Save className="w-3.5 h-3.5" />
           <span>{profileSaving ? 'Saving...' : 'Save Changes'}</span>
         </button>
       </form>
 
       {/* Security / Password */}
-      <form
-        onSubmit={(e) => void handleChangePassword(e)}
-        className="bg-white border border-[#E4EAE6] rounded-xl p-6 space-y-4"
-      >
-        <h2 className="font-display text-base font-semibold text-[#111C16] flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-[#15803D]" />
+      <form onSubmit={(e) => void handleChangePassword(e)} className="card p-6 space-y-4">
+        <h2 className="font-display text-base font-bold text-[var(--color-surface-900)] flex items-center gap-2">
+          <KeyRound className="w-4 h-4 text-[var(--color-primary-700)]" />
           <span>Update Password</span>
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-[#4B5E53] mb-1">Current Password</label>
+            <label htmlFor="settings-curr-pw" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
+              Current Password
+            </label>
             <input
+              id="settings-curr-pw"
               type="password"
               required
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm border border-[#D4DFD8] rounded-lg"
+              className="input"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#4B5E53] mb-1">
+            <label htmlFor="settings-new-pw" className="block text-xs font-semibold text-[var(--color-surface-700)] mb-1">
               New Password (min 8 chars)
             </label>
             <input
+              id="settings-new-pw"
               type="password"
               required
               minLength={8}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm border border-[#D4DFD8] rounded-lg"
+              className="input"
             />
           </div>
         </div>
 
-        {passErr && <p className="text-xs text-[#B91C1C]">{passErr}</p>}
-        {passMsg && <p className="text-xs text-[#166534]">{passMsg}</p>}
+        {passErr && <p className="text-xs text-[var(--color-danger-700)] font-medium">{passErr}</p>}
+        {passMsg && <p className="text-xs text-[var(--color-success-700)] font-medium">{passMsg}</p>}
 
-        <button
-          type="submit"
-          disabled={passSaving}
-          className="px-4 py-2 bg-[#111C16] hover:bg-[#1F2E26] disabled:opacity-60 text-white text-xs font-medium rounded-lg cursor-pointer"
-        >
+        <button type="submit" disabled={passSaving} className="btn-secondary text-xs py-2 px-4">
           {passSaving ? 'Updating...' : 'Change Password'}
         </button>
       </form>
 
       {/* Manage Family Groups */}
-      <div className="bg-white border border-[#E4EAE6] rounded-xl p-6 space-y-4">
-        <h2 className="font-display text-base font-semibold text-[#111C16]">Family Groups</h2>
-        {familyErr && <p className="text-xs text-[#B91C1C]">{familyErr}</p>}
-        <div className="divide-y divide-[#EDF2EE]">
+      <div className="card p-6 space-y-4">
+        <h2 className="font-display text-base font-bold text-[var(--color-surface-900)]">Family Groups</h2>
+        {familyErr && <p className="text-xs text-[var(--color-danger-700)] font-medium">{familyErr}</p>}
+        <div className="divide-y divide-[var(--color-surface-100)]">
           {families.map((fam) => (
             <div key={fam.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
               {renamingId === fam.id ? (
                 <div className="flex items-center gap-2 flex-1 max-w-sm">
                   <input
                     type="text"
+                    aria-label="Rename family group"
                     value={renameText}
                     onChange={(e) => setRenameText(e.target.value)}
-                    className="flex-1 px-3 py-1.5 text-sm border border-[#D4DFD8] rounded-lg"
+                    className="input py-1.5 text-sm flex-1"
                   />
                   <button
                     type="button"
                     onClick={() => void handleRenameFamily(fam.id)}
-                    className="px-3 py-1.5 bg-[#15803D] text-white text-xs font-medium rounded-lg cursor-pointer"
+                    className="btn-primary text-xs py-1.5 px-3"
                   >
                     Save
                   </button>
                   <button
                     type="button"
                     onClick={() => setRenamingId(null)}
-                    className="px-2 py-1.5 text-xs text-[#5A6E62] cursor-pointer"
+                    className="btn-ghost text-xs py-1.5 px-2.5"
                   >
                     Cancel
                   </button>
                 </div>
               ) : (
-                <span className="text-sm font-medium text-[#111C16]">{fam.name}</span>
+                <span className="text-sm font-semibold text-[var(--color-surface-900)]">{fam.name}</span>
               )}
 
               <div className="flex items-center gap-3">
@@ -249,7 +288,7 @@ export function SettingsSection({
                       setRenamingId(fam.id);
                       setRenameText(fam.name);
                     }}
-                    className="text-xs font-medium text-[#15803D] hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[var(--color-primary-700)] hover:underline cursor-pointer"
                   >
                     Rename
                   </button>
@@ -259,7 +298,7 @@ export function SettingsSection({
                     type="button"
                     onClick={() => void handleDeleteFamily(fam.id)}
                     aria-label={`Delete family group ${fam.name}`}
-                    className="text-[#5A6E62] hover:text-[#B91C1C] cursor-pointer"
+                    className="p-1.5 text-[var(--color-surface-500)] hover:text-[var(--color-danger-700)] hover:bg-[var(--color-danger-50)] rounded-lg cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -272,22 +311,22 @@ export function SettingsSection({
 
       {/* Data Source & Architecture Info */}
       {health && (
-        <div className="bg-white border border-[#E4EAE6] rounded-xl p-6 space-y-2.5 text-xs text-[#4B5E53]">
-          <h2 className="font-display text-sm font-semibold text-[#111C16] flex items-center gap-2">
-            <Database className="w-4 h-4 text-[#15803D]" />
+        <div className="card p-6 space-y-2.5 text-xs text-[var(--color-surface-600)]">
+          <h2 className="font-display text-sm font-bold text-[var(--color-surface-900)] flex items-center gap-2">
+            <Database className="w-4 h-4 text-[var(--color-primary-700)]" />
             <span>Integration Architecture</span>
           </h2>
           <p>
-            <span className="font-medium text-[#111C16]">External Food Data Source:</span>{' '}
+            <span className="font-semibold text-[var(--color-surface-900)]">External Food Data Source:</span>{' '}
             {health.externalFoodApi} (exclusive food API)
           </p>
           <p>
-            <span className="font-medium text-[#111C16]">Database Storage:</span>{' '}
+            <span className="font-semibold text-[var(--color-surface-900)]">Database Storage:</span>{' '}
             {health.storageMode === 'mongodb' ? 'MongoDB via Mongoose' : 'Local Persistent Store (Mongoose ready)'} —{' '}
             {health.storageNotice}
           </p>
           <p>
-            <span className="font-medium text-[#111C16]">Food Intelligence Agent:</span>{' '}
+            <span className="font-semibold text-[var(--color-surface-900)]">Food Intelligence Agent:</span>{' '}
             {health.geminiConfigured
               ? 'Server-side Gemini function calling enabled with deterministic safety guardrails.'
               : 'Running in deterministic backend mode (add GEMINI_API_KEY in server secrets for Gemini tool orchestration).'}

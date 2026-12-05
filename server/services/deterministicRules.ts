@@ -1,3 +1,9 @@
+/**
+ * Deterministic food safety, nutrition traffic-light, allergy/dietary screening, and
+ * healthier-alternative ranking rules. Runs strictly on the backend without AI guessing
+ * so safety decisions stay repeatable and private family profiles never leave the server.
+ * Used by `server/services/foodIntelligenceAgent.ts` and `server/routes/api.ts`.
+ */
 import type {
   AlternativeRecommendation,
   AlternativeSearchResult,
@@ -148,17 +154,40 @@ const DIETARY_RESTRICTION_FORBIDDEN: Record<string, string[]> = {
   'nut-free': [...ALLERGEN_SYNONYMS.peanut, ...ALLERGEN_SYNONYMS['tree nuts']],
 };
 
+/**
+ * Escapes special regular-expression characters in a user-provided term so it can be
+ * matched literally inside `new RegExp(...)`.
+ *
+ * @param str - Raw food or allergen term.
+ * @returns Regex-safe escaped string.
+ */
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * Performs a whole-word boundary check to see whether `term` appears in `haystack`
+ * without matching partial substrings (for example, `"egg"` will not match `"eggplant"`).
+ *
+ * @param haystack - Lowercase ingredient list, allergen tags, or product title.
+ * @param term - Ingredient or allergen keyword to look for.
+ * @returns `true` if `term` appears as a standalone token.
+ */
 function containsTerm(haystack: string, term: string): boolean {
   const clean = term.trim().toLowerCase();
   if (!clean) return false;
+  // Require non-alphanumeric boundaries on both sides to prevent false substring hits
   const regex = new RegExp(`(^|[^a-z0-9])${escapeRegExp(clean)}([^a-z0-9]|$)`, 'i');
   return regex.test(haystack);
 }
 
+/**
+ * Expands a user's allergy or avoidance entry (e.g. `"Peanut Allergy"`) by stripping
+ * helper words and adding all matching culinary synonyms from `ALLERGEN_SYNONYMS`.
+ *
+ * @param rawTerm - Raw profile rule entered by the user.
+ * @returns Array of normalized lowercase keywords and synonyms to search for.
+ */
 function expandProfileTerm(rawTerm: string): string[] {
   const normalized = rawTerm.trim().toLowerCase();
   const terms = new Set<string>([normalized]);
@@ -187,6 +216,14 @@ function expandProfileTerm(rawTerm: string): string[] {
   return Array.from(terms);
 }
 
+/**
+ * Parses a product's ingredient text into individual items, matches standard allergen
+ * groups via `ALLERGEN_SYNONYMS`, extracts E-number additives (like `E322`), and flags
+ * missing or suspiciously short ingredient lists.
+ *
+ * @param product - Normalized `ProductData` item to inspect.
+ * @returns Structured `IngredientAnalysisResult` with parsed tokens, allergens, additives, and warnings.
+ */
 // TOOL 2: Deterministic Ingredient & Allergen Analysis
 export function analyzeIngredientsAndAllergens(product: ProductData): IngredientAnalysisResult {
   const rawText = (product.ingredientsText || '').trim();
@@ -218,6 +255,7 @@ export function analyzeIngredientsAndAllergens(product: ProductData): Ingredient
 
   const additivesSet = new Set<string>(product.additivesTags.map((a) => a.toUpperCase()));
   if (ingredientsAvailable) {
+    // Match European additive codes such as E322, E 300, or E150d
     const eNumberMatches = rawText.match(/\bE\s?\d{3}[a-z]?\b/gi) || [];
     for (const match of eNumberMatches) {
       additivesSet.add(match.replace(/\s+/g, '').toUpperCase());
@@ -257,6 +295,16 @@ export function analyzeIngredientsAndAllergens(product: ProductData): Ingredient
   };
 }
 
+/**
+ * Evaluates a product's per-100g nutrition values against transparent UK/WHO traffic-light
+ * thresholds (`low`, `moderate`, `high`), keeping any absent fields marked `unavailable`
+ * rather than treating missing data as zero.
+ * Thresholds: Sugars (>22.5g high, >5g mod), Total Fat (>17.5g high, >3g mod),
+ * Sat. Fat (>5g high, >1.5g mod), Sodium (>0.6g high, >0.12g mod), Energy (>=400 kcal high).
+ *
+ * @param product - Normalized `ProductData` containing `nutriments` per 100g.
+ * @returns `NutritionalAnalysisResult` with per-nutrient observations, concerns, and missing list.
+ */
 // TOOL 3: Deterministic Nutritional Analysis (transparent WHO / UK Traffic Light per-100g rules)
 export function analyzeNutrition(product: ProductData): NutritionalAnalysisResult {
   const n = product.nutriments;
@@ -264,6 +312,15 @@ export function analyzeNutrition(product: ProductData): NutritionalAnalysisResul
   const concerns: string[] = [];
   const missingNutrients: string[] = [];
 
+  /**
+   * Evaluates one nutrient value using its threshold classifier, or records it as `unavailable`.
+   *
+   * @param nutrient - Display label for the nutrient.
+   * @param value - Measured amount per 100g, or `null` if missing.
+   * @param unit - Measurement unit (`kcal` or `g`).
+   * @param classifier - Function mapping numeric value to `low`/`moderate`/`high` and text.
+   * @returns Nothing; pushes entries into `observations`, `concerns`, or `missingNutrients`.
+   */
   const checkField = (
     nutrient: string,
     value: number | null,
@@ -406,6 +463,15 @@ export function analyzeNutrition(product: ProductData): NutritionalAnalysisResul
   };
 }
 
+/**
+ * Screens a product deterministically against a single family member's registered allergies,
+ * dietary restrictions (e.g. Vegan, Halal), avoided ingredients, and nutritional preferences
+ * (e.g. Low-Sugar <= 12.5g, Low-Sodium <= 0.4g). Privacy barrier: runs locally on the server.
+ *
+ * @param product - Product being evaluated.
+ * @param member - Selected family member profile containing allergies, restrictions, and preferences.
+ * @returns `FamilyCompatibilityResult` with status (`CONFLICT`, `CAUTION_INCOMPLETE_DATA`, or `NO_KNOWN_CONFLICTS_FOUND`).
+ */
 // TOOL 4: Deterministic Family Health Compatibility Checker
 // IMPORTANT: Runs strictly on the backend. Gemini NEVER overrides these results.
 export function checkFamilyCompatibilityDeterministic(
@@ -609,6 +675,21 @@ for (const allergy of member.allergies) {
   };
 }
 
+/**
+ * Filters, scores, and ranks alternative Open Food Facts products against a source item.
+ * Step 1: Deduplicate barcodes and skip the exact source product.
+ * Step 2: Exclude any candidate triggering a family member's allergy/dietary conflict.
+ * Step 3: Require improvement on >= 1 key metric (less sugar/sat fat/sodium, or more protein/fiber)
+ *         and reject candidates with >25% AND >100 kcal more energy (counted in `excludedNotHealthier`).
+ * Step 4: Score from baseline 50 using nutrient deltas, +20/-20 for ingredient availability,
+ *         and Nutri-Score bonus (A: +12, B: +8, C: +3, D: -3, E: -6), then return top 6.
+ *
+ * @param sourceProduct - Original product being replaced.
+ * @param candidates - Candidate products fetched from Open Food Facts.
+ * @param member - Optional family member for conflict filtering.
+ * @param queryUsed - Search query string displayed in UI telemetry.
+ * @returns `AlternativeSearchResult` with exclusion counts and top 6 ranked recommendations.
+ */
 // TOOL 5 Helper: Filter, Compare, and Rank Real Open Food Facts Alternative Candidates
 export function evaluateAlternativeCandidates(
   sourceProduct: ProductData,
@@ -617,6 +698,7 @@ export function evaluateAlternativeCandidates(
   queryUsed: string
 ): AlternativeSearchResult {
   let excludedDueToConflict = 0;
+  let excludedNotHealthier = 0;
   let flaggedIncompleteIngredients = 0;
   const recommendations: AlternativeRecommendation[] = [];
   const seenBarcodes = new Set<string>();
@@ -651,48 +733,109 @@ export function evaluateAlternativeCandidates(
       }
     }
 
+    // Compare nutritional composition against source product
+    // RULE: Only recommend candidates that are better than the source on at least one key metric:
+    // (lower sugar, saturated fat or sodium, or higher protein or fiber)
+    // and not worse on energy by a large margin. Drop the rest as not healthier.
+    const srcN = sourceProduct.nutriments;
+    const altN = candidate.nutriments;
+
+    let isBetterOnKeyMetric = false;
     const reasons: string[] = [];
     let score = 50;
+
+    // 1. Lower Sugar (at least 0.2g lower)
+    if (altN.sugars !== null && srcN.sugars !== null) {
+      if (altN.sugars < srcN.sugars - 0.2) {
+        isBetterOnKeyMetric = true;
+        const diff = Math.round((srcN.sugars - altN.sugars) * 10) / 10;
+        score += Math.min(diff * 0.8, 12);
+        reasons.push(`${diff}g less sugar per 100g than current item.`);
+      }
+    } else if (altN.sugars !== null && srcN.sugars === null && altN.sugars <= 5) {
+      isBetterOnKeyMetric = true;
+      reasons.push(`Low sugar content (${altN.sugars}g per 100g).`);
+      score += 5;
+    }
+
+    // 2. Lower Saturated Fat (at least 0.2g lower)
+    if (altN.saturatedFat !== null && srcN.saturatedFat !== null) {
+      if (altN.saturatedFat < srcN.saturatedFat - 0.2) {
+        isBetterOnKeyMetric = true;
+        const diff = Math.round((srcN.saturatedFat - altN.saturatedFat) * 10) / 10;
+        score += Math.min(diff * 1.5, 10);
+        reasons.push(`${diff}g less saturated fat per 100g.`);
+      }
+    } else if (altN.saturatedFat !== null && srcN.saturatedFat === null && altN.saturatedFat <= 1.5) {
+      isBetterOnKeyMetric = true;
+      reasons.push(`Low saturated fat (${altN.saturatedFat}g per 100g).`);
+      score += 5;
+    }
+
+    // 3. Lower Sodium (at least 0.03g lower)
+    if (altN.sodium !== null && srcN.sodium !== null) {
+      if (altN.sodium < srcN.sodium - 0.03) {
+        isBetterOnKeyMetric = true;
+        const diff = Math.round((srcN.sodium - altN.sodium) * 100) / 100;
+        score += Math.min(diff * 15, 8);
+        reasons.push(`Lower sodium (${altN.sodium}g vs ${srcN.sodium}g per 100g).`);
+      }
+    } else if (altN.sodium !== null && srcN.sodium === null && altN.sodium <= 0.3) {
+      isBetterOnKeyMetric = true;
+      reasons.push(`Low sodium (${altN.sodium}g per 100g).`);
+      score += 5;
+    }
+
+    // 4. Higher Protein (at least 0.3g higher)
+    if (altN.protein !== null && srcN.protein !== null) {
+      if (altN.protein > srcN.protein + 0.3) {
+        isBetterOnKeyMetric = true;
+        const diff = Math.round((altN.protein - srcN.protein) * 10) / 10;
+        score += Math.min(diff * 1.2, 8);
+        reasons.push(`${diff}g more protein per 100g.`);
+      }
+    } else if (altN.protein !== null && srcN.protein === null && altN.protein >= 8) {
+      isBetterOnKeyMetric = true;
+      reasons.push(`High protein source (${altN.protein}g per 100g).`);
+      score += 5;
+    }
+
+    // 5. Higher Fiber (at least 0.3g higher)
+    if (altN.fiber !== null && srcN.fiber !== null) {
+      if (altN.fiber > srcN.fiber + 0.3) {
+        isBetterOnKeyMetric = true;
+        const diff = Math.round((altN.fiber - srcN.fiber) * 10) / 10;
+        score += Math.min(diff * 1.5, 8);
+        reasons.push(`${diff}g more dietary fiber per 100g.`);
+      }
+    } else if (altN.fiber !== null && srcN.fiber === null && altN.fiber >= 3) {
+      isBetterOnKeyMetric = true;
+      reasons.push(`Source of dietary fiber (${altN.fiber}g per 100g).`);
+      score += 5;
+    }
+
+    // Check: Not worse on energy by a large margin (e.g. alt > src * 1.25 AND alt > src + 100 kcal)
+    let isExcessiveEnergy = false;
+    if (altN.energyKcal !== null && srcN.energyKcal !== null) {
+      if (altN.energyKcal > srcN.energyKcal * 1.25 && altN.energyKcal > srcN.energyKcal + 100) {
+        isExcessiveEnergy = true;
+      } else if (altN.energyKcal < srcN.energyKcal) {
+        score += 4;
+      }
+    }
+
+    // If not better on any key metric, or worse on energy by a large margin: drop as not healthier
+    if (!isBetterOnKeyMetric || isExcessiveEnergy) {
+      excludedNotHealthier++;
+      continue;
+    }
 
     // Strongly prefer candidates WITH listed ingredients over those missing ingredients
     if (hasIngredients) {
       score += 20;
-      reasons.push('Includes listed ingredient information for screening.');
+      reasons.push('Includes verified ingredient listing for screening.');
     } else {
       score -= 20;
-    }
-
-    // Compare nutritional composition against source product
-    const srcN = sourceProduct.nutriments;
-    const altN = candidate.nutriments;
-
-    if (altN.sugars !== null && srcN.sugars !== null && altN.sugars < srcN.sugars) {
-      const diff = Math.round((srcN.sugars - altN.sugars) * 10) / 10;
-      score += Math.min(diff * 0.8, 12);
-      reasons.push(`${diff}g less sugar per 100g than the scanned item.`);
-    }
-    if (altN.saturatedFat !== null && srcN.saturatedFat !== null && altN.saturatedFat < srcN.saturatedFat) {
-      const diff = Math.round((srcN.saturatedFat - altN.saturatedFat) * 10) / 10;
-      score += Math.min(diff * 1.5, 10);
-      reasons.push(`${diff}g less saturated fat per 100g.`);
-    }
-    if (altN.sodium !== null && srcN.sodium !== null && altN.sodium < srcN.sodium) {
-      const diff = Math.round((srcN.sodium - altN.sodium) * 100) / 100;
-      score += Math.min(diff * 15, 8);
-      reasons.push(`Lower sodium (${altN.sodium}g vs ${srcN.sodium}g per 100g).`);
-    }
-    if (altN.protein !== null && srcN.protein !== null && altN.protein > srcN.protein) {
-      const diff = Math.round((altN.protein - srcN.protein) * 10) / 10;
-      score += Math.min(diff * 1.2, 8);
-      reasons.push(`${diff}g more protein per 100g.`);
-    }
-    if (altN.fiber !== null && srcN.fiber !== null && altN.fiber > srcN.fiber) {
-      const diff = Math.round((altN.fiber - srcN.fiber) * 10) / 10;
-      score += Math.min(diff * 1.5, 8);
-      reasons.push(`${diff}g more dietary fiber per 100g.`);
-    }
-    if (altN.energyKcal !== null && srcN.energyKcal !== null && altN.energyKcal < srcN.energyKcal) {
-      score += 4;
     }
 
     // Nutri-Score bonus when available
@@ -707,10 +850,6 @@ export function evaluateAlternativeCandidates(
     if (altN.energyKcal === null && altN.sugars === null && altN.fat === null) {
       missingDataWarnings.push('Nutritional values are unavailable in Open Food Facts.');
       score -= 10;
-    }
-
-    if (reasons.length === 0) {
-      reasons.push('Similar product category found in Open Food Facts without detected profile conflicts.');
     }
 
     recommendations.push({
@@ -743,6 +882,7 @@ export function evaluateAlternativeCandidates(
     queryUsed,
     candidatesEvaluated: candidates.length,
     excludedDueToConflict,
+    excludedNotHealthier,
     flaggedIncompleteIngredients,
     recommendations: recommendations.slice(0, 6),
     safetyDisclaimer:
@@ -750,7 +890,34 @@ export function evaluateAlternativeCandidates(
   };
 }
 
+/**
+ * Generates concise Open Food Facts search keywords for finding alternatives.
+ * Uses cleaned product tokens (dropping packaging/preparation stop words) for manual, IFCT,
+ * or prepared-dish items, and prefers the product category for packaged barcode items.
+ *
+ * @param product - Base product to find alternatives for.
+ * @returns Short search query string (up to 2–3 keywords).
+ */
 export function deriveAlternativeSearchTerms(product: ProductData): string {
+  const stopWords = new Set([
+    'with', 'and', 'the', 'for', 'original', 'classic', 'pack', 'family', 'size',
+    'fresh', 'raw', 'edible', 'portion', 'cooked', 'boiled', 'fried', 'steamed', 'portion'
+  ]);
+
+  // For products with source 'ifct_2017' or 'manual_entry', use the cleaned product name
+  // (e.g. "rice", "oats") instead of the IFCT food group / broad category
+  if (product.source === 'ifct_2017' || product.source === 'manual_entry' || product.source === 'prepared_dish_db') {
+    const cleanTokens = product.name
+      .toLowerCase()
+      .replace(/[^\w\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !stopWords.has(w));
+    if (cleanTokens.length > 0) {
+      return cleanTokens.slice(0, 2).join(' ');
+    }
+    return product.name.slice(0, 30).trim();
+  }
+
   // Prefer clean category keywords, falling back to product name tokens
   if (product.category) {
     const cleanCat = product.category
@@ -761,7 +928,7 @@ export function deriveAlternativeSearchTerms(product: ProductData): string {
       return cleanCat;
     }
   }
-  const stopWords = new Set(['with', 'and', 'the', 'for', 'original', 'classic', 'pack', 'family', 'size']);
+
   const tokens = product.name
     .toLowerCase()
     .replace(/[^\w\s]/g, ' ')
@@ -773,6 +940,12 @@ export function deriveAlternativeSearchTerms(product: ProductData): string {
 /**
  * Deterministic fallback handler for manual analysis with raw entry text.
  * Accepts and safely ignores or passes through rawEntryText.
+ */
+/**
+ * Preserves optional raw natural-language entry text on deterministic fallback results.
+ *
+ * @param rawEntryText - Original free-text phrase entered by the user.
+ * @returns Object wrapping the normalized `rawEntryText` or `null`.
  */
 export function handleRawEntryTextFallback(rawEntryText?: string | null): { rawEntryText?: string | null } {
   return { rawEntryText: rawEntryText || null };

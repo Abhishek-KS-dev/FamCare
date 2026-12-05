@@ -1,3 +1,8 @@
+/**
+ * Data persistence abstraction layer supporting MongoDB via Mongoose when `MONGODB_URI` is set,
+ * with automatic fallback to a local JSON file (`.nutritrack-local-db.json`).
+ * Imports models from `server/models/schemas.ts` and is called by `server/routes/api.ts`.
+ */
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -30,10 +35,22 @@ const DATA_FILE_PATH = path.resolve(process.cwd(), '.nutritrack-local-db.json');
 let storageMode: 'mongodb' | 'local_fallback' = 'local_fallback';
 let connectionNotice = 'Using local JSON store (configure MONGODB_URI to connect to MongoDB Atlas/local MongoDB).';
 
+/**
+ * Generates a 24-character hexadecimal ID compatible with MongoDB ObjectId formatting
+ * when storing records in the local JSON fallback file.
+ *
+ * @returns 24-character hex string.
+ */
 function newObjectIdHex(): string {
   return crypto.randomBytes(12).toString('hex');
 }
 
+/**
+ * Reads and parses the local JSON database file from disk, returning empty collections
+ * if the file does not exist or contains invalid JSON.
+ *
+ * @returns Parsed local database structure containing users, families, members, purchases, and budgets.
+ */
 function readLocalFile(): LocalDatabaseFile {
   try {
     if (!fs.existsSync(DATA_FILE_PATH)) {
@@ -53,10 +70,22 @@ function readLocalFile(): LocalDatabaseFile {
   }
 }
 
+/**
+ * Serializes and writes the entire local database object to `.nutritrack-local-db.json`.
+ *
+ * @param data - Updated database collections to persist on disk.
+ * @returns Nothing.
+ */
 function writeLocalFile(data: LocalDatabaseFile): void {
   fs.writeFileSync(DATA_FILE_PATH, JSON.stringify(data, null, 2), 'utf-8');
 }
 
+/**
+ * Connects to MongoDB if `MONGODB_URI` is configured; otherwise falls back to the local
+ * JSON file store so the app remains runnable without external database setup.
+ *
+ * @returns Object describing the active storage mode (`mongodb` or `local_fallback`) and status message.
+ */
 export async function initializeDatabase(): Promise<{
   mode: 'mongodb' | 'local_fallback';
   notice: string;
@@ -81,55 +110,161 @@ export async function initializeDatabase(): Promise<{
   }
 }
 
+/**
+ * Reports the current database storage mode and human-readable connection notice
+ * for health checks and the Settings screen.
+ *
+ * @returns Object containing `mode` and `notice`.
+ */
 export function getStorageStatus() {
   return { mode: storageMode, notice: connectionNotice };
 }
 
+/**
+ * Validates that an ID string matches the 24-character hexadecimal ObjectId format
+ * before querying MongoDB or local records.
+ *
+ * @param id - Candidate record identifier string.
+ * @returns `true` if `id` is a valid 24-hex-digit string, otherwise `false`.
+ */
 function isValidObjectId(id: string): boolean {
   return /^[0-9a-fA-F]{24}$/.test(id);
 }
 
+/**
+ * Normalizes a raw MongoDB lean user document or local JSON user object into a `UserRecord`.
+ * Treats legacy accounts missing the `emailVerified` field as already verified (`true`)
+ * so existing users are never locked out after adding email verification.
+ *
+ * @param doc - Raw MongoDB document or local JSON user record.
+ * @returns Normalized `UserRecord` with migration-safe defaults.
+ */
+function mapUserDoc(doc: {
+  _id?: unknown;
+  id?: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  currency?: string;
+  emailVerified?: boolean;
+  verificationTokenHash?: string | null;
+  verificationExpires?: Date | string | null;
+  resetTokenHash?: string | null;
+  resetExpires?: Date | string | null;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+}): UserRecord {
+  const toIsoOrNull = (val: Date | string | null | undefined): string | null => {
+    if (!val) return null;
+    return val instanceof Date ? val.toISOString() : String(val);
+  };
+
+  return {
+    id: doc._id ? String(doc._id) : String(doc.id),
+    name: doc.name,
+    email: doc.email,
+    passwordHash: doc.passwordHash,
+    currency: doc.currency || 'USD',
+    // Migration-safe default: existing records with no `emailVerified` property stay verified.
+    emailVerified: doc.emailVerified === undefined ? true : Boolean(doc.emailVerified),
+    verificationTokenHash: doc.verificationTokenHash ?? null,
+    verificationExpires: toIsoOrNull(doc.verificationExpires),
+    resetTokenHash: doc.resetTokenHash ?? null,
+    resetExpires: toIsoOrNull(doc.resetExpires),
+    createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : String(doc.createdAt),
+    updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : String(doc.updatedAt),
+  };
+}
+
 export const db = {
   users: {
+    /**
+     * Looks up a user account by normalized (trimmed, lowercase) email address.
+     *
+     * @param email - User's email address.
+     * @returns Matching `UserRecord` or `null` if not found.
+     */
     async findByEmail(email: string): Promise<UserRecord | null> {
       const normalized = email.trim().toLowerCase();
       if (storageMode === 'mongodb') {
         const doc = await UserModel.findOne({ email: normalized }).lean();
         if (!doc) return null;
-        return {
-          id: String(doc._id),
-          name: doc.name,
-          email: doc.email,
-          passwordHash: doc.passwordHash,
-          currency: doc.currency || 'USD',
-          createdAt: doc.createdAt.toISOString(),
-          updatedAt: doc.updatedAt.toISOString(),
-        };
+        return mapUserDoc(doc);
       }
       const data = readLocalFile();
-      return data.users.find((u) => u.email === normalized) ?? null;
+      const found = data.users.find((u) => u.email === normalized);
+      return found ? mapUserDoc(found) : null;
     },
 
+    /**
+     * Looks up a user account by its unique ID.
+     *
+     * @param id - 24-hex-char user ID.
+     * @returns Matching `UserRecord` or `null` if invalid/not found.
+     */
     async findById(id: string): Promise<UserRecord | null> {
       if (!isValidObjectId(id)) return null;
       if (storageMode === 'mongodb') {
         const doc = await UserModel.findById(id).lean();
         if (!doc) return null;
-        return {
-          id: String(doc._id),
-          name: doc.name,
-          email: doc.email,
-          passwordHash: doc.passwordHash,
-          currency: doc.currency || 'USD',
-          createdAt: doc.createdAt.toISOString(),
-          updatedAt: doc.updatedAt.toISOString(),
-        };
+        return mapUserDoc(doc);
       }
       const data = readLocalFile();
-      return data.users.find((u) => u.id === id) ?? null;
+      const found = data.users.find((u) => u.id === id);
+      return found ? mapUserDoc(found) : null;
     },
 
-    async create(input: { name: string; email: string; passwordHash: string; currency?: string }): Promise<UserRecord> {
+    /**
+     * Looks up a user account matching a SHA-256 hashed email verification token.
+     *
+     * @param tokenHash - Hex-encoded SHA-256 digest of the verification token.
+     * @returns Matching `UserRecord` or `null` if not found.
+     */
+    async findByVerificationTokenHash(tokenHash: string): Promise<UserRecord | null> {
+      if (!tokenHash) return null;
+      if (storageMode === 'mongodb') {
+        const doc = await UserModel.findOne({ verificationTokenHash: tokenHash }).lean();
+        if (!doc) return null;
+        return mapUserDoc(doc);
+      }
+      const data = readLocalFile();
+      const found = data.users.find((u) => u.verificationTokenHash === tokenHash);
+      return found ? mapUserDoc(found) : null;
+    },
+
+    /**
+     * Looks up a user account matching a SHA-256 hashed password reset token.
+     *
+     * @param tokenHash - Hex-encoded SHA-256 digest of the password reset token.
+     * @returns Matching `UserRecord` or `null` if not found.
+     */
+    async findByResetTokenHash(tokenHash: string): Promise<UserRecord | null> {
+      if (!tokenHash) return null;
+      if (storageMode === 'mongodb') {
+        const doc = await UserModel.findOne({ resetTokenHash: tokenHash }).lean();
+        if (!doc) return null;
+        return mapUserDoc(doc);
+      }
+      const data = readLocalFile();
+      const found = data.users.find((u) => u.resetTokenHash === tokenHash);
+      return found ? mapUserDoc(found) : null;
+    },
+
+    /**
+     * Creates and persists a new user account record.
+     *
+     * @param input - Account details (`name`, `email`, hashed password, optional currency and verification fields).
+     * @returns Newly created `UserRecord`.
+     */
+    async create(input: {
+      name: string;
+      email: string;
+      passwordHash: string;
+      currency?: string;
+      emailVerified?: boolean;
+      verificationTokenHash?: string | null;
+      verificationExpires?: string | null;
+    }): Promise<UserRecord> {
       const normalized = input.email.trim().toLowerCase();
       if (storageMode === 'mongodb') {
         const doc = await UserModel.create({
@@ -137,16 +272,13 @@ export const db = {
           email: normalized,
           passwordHash: input.passwordHash,
           currency: input.currency || 'USD',
+          emailVerified: input.emailVerified ?? false,
+          verificationTokenHash: input.verificationTokenHash ?? null,
+          verificationExpires: input.verificationExpires ? new Date(input.verificationExpires) : null,
+          resetTokenHash: null,
+          resetExpires: null,
         });
-        return {
-          id: String(doc._id),
-          name: doc.name,
-          email: doc.email,
-          passwordHash: doc.passwordHash,
-          currency: doc.currency,
-          createdAt: doc.createdAt.toISOString(),
-          updatedAt: doc.updatedAt.toISOString(),
-        };
+        return mapUserDoc(doc.toObject());
       }
       const data = readLocalFile();
       const now = new Date().toISOString();
@@ -156,6 +288,11 @@ export const db = {
         email: normalized,
         passwordHash: input.passwordHash,
         currency: input.currency || 'USD',
+        emailVerified: input.emailVerified ?? false,
+        verificationTokenHash: input.verificationTokenHash ?? null,
+        verificationExpires: input.verificationExpires ?? null,
+        resetTokenHash: null,
+        resetExpires: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -164,31 +301,65 @@ export const db = {
       return record;
     },
 
-    async update(id: string, updates: Partial<Pick<UserRecord, 'name' | 'currency' | 'passwordHash'>>): Promise<UserRecord | null> {
+    /**
+     * Updates allowed profile, verification, reset-token, or password fields on a user record.
+     *
+     * @param id - Target user ID.
+     * @param updates - Partial object of fields to overwrite.
+     * @returns Updated `UserRecord`, or `null` if user does not exist.
+     */
+    async update(
+      id: string,
+      updates: Partial<
+        Pick<
+          UserRecord,
+          | 'name'
+          | 'currency'
+          | 'passwordHash'
+          | 'emailVerified'
+          | 'verificationTokenHash'
+          | 'verificationExpires'
+          | 'resetTokenHash'
+          | 'resetExpires'
+        >
+      >
+    ): Promise<UserRecord | null> {
       if (!isValidObjectId(id)) return null;
       if (storageMode === 'mongodb') {
-        const doc = await UserModel.findByIdAndUpdate(id, { $set: updates }, { new: true }).lean();
+        const mongoSet: Record<string, unknown> = { ...updates };
+        if ('verificationExpires' in updates) {
+          mongoSet.verificationExpires = updates.verificationExpires
+            ? new Date(updates.verificationExpires)
+            : null;
+        }
+        if ('resetExpires' in updates) {
+          mongoSet.resetExpires = updates.resetExpires ? new Date(updates.resetExpires) : null;
+        }
+        const doc = await UserModel.findByIdAndUpdate(id, { $set: mongoSet }, { new: true }).lean();
         if (!doc) return null;
-        return {
-          id: String(doc._id),
-          name: doc.name,
-          email: doc.email,
-          passwordHash: doc.passwordHash,
-          currency: doc.currency || 'USD',
-          createdAt: doc.createdAt.toISOString(),
-          updatedAt: doc.updatedAt.toISOString(),
-        };
+        return mapUserDoc(doc);
       }
       const data = readLocalFile();
       const idx = data.users.findIndex((u) => u.id === id);
       if (idx === -1) return null;
-      data.users[idx] = { ...data.users[idx], ...updates, updatedAt: new Date().toISOString() };
+      const merged = mapUserDoc({
+        ...data.users[idx],
+        ...updates,
+        updatedAt: new Date().toISOString(),
+      });
+      data.users[idx] = merged;
       writeLocalFile(data);
-      return data.users[idx];
+      return merged;
     },
   },
 
   families: {
+    /**
+     * Lists all family groups owned by a user, ordered by creation time.
+     *
+     * @param userId - Authenticated owner's user ID.
+     * @returns Array of `FamilyRecord` items belonging to the user.
+     */
     async listByUser(userId: string): Promise<FamilyRecord[]> {
       if (!isValidObjectId(userId)) return [];
       if (storageMode === 'mongodb') {
@@ -205,6 +376,13 @@ export const db = {
       return data.families.filter((f) => f.userId === userId);
     },
 
+    /**
+     * Finds a specific family group only if it belongs to the given user (ownership check).
+     *
+     * @param id - Family group ID.
+     * @param userId - Authenticated owner's user ID.
+     * @returns Matching `FamilyRecord` or `null` if not found or unauthorized.
+     */
     async findOwnedById(id: string, userId: string): Promise<FamilyRecord | null> {
       if (!isValidObjectId(id) || !isValidObjectId(userId)) return null;
       if (storageMode === 'mongodb') {
@@ -222,6 +400,13 @@ export const db = {
       return data.families.find((f) => f.id === id && f.userId === userId) ?? null;
     },
 
+    /**
+     * Creates a new family group for a user.
+     *
+     * @param userId - Owner's user ID.
+     * @param name - Display name for the household/family group.
+     * @returns Newly created `FamilyRecord`.
+     */
     async create(userId: string, name: string): Promise<FamilyRecord> {
       if (storageMode === 'mongodb') {
         const d = await FamilyModel.create({ userId, name: name.trim() });
@@ -247,6 +432,14 @@ export const db = {
       return rec;
     },
 
+    /**
+     * Renames a family group if owned by the requesting user.
+     *
+     * @param id - Family group ID.
+     * @param userId - Owner's user ID.
+     * @param name - New family group name.
+     * @returns Updated `FamilyRecord`, or `null` if not found/unauthorized.
+     */
     async updateOwned(id: string, userId: string, name: string): Promise<FamilyRecord | null> {
       if (!isValidObjectId(id) || !isValidObjectId(userId)) return null;
       if (storageMode === 'mongodb') {
@@ -272,6 +465,13 @@ export const db = {
       return data.families[idx];
     },
 
+    /**
+     * Deletes a user-owned family group and cascades removal to its family members.
+     *
+     * @param id - Family group ID to delete.
+     * @param userId - Owner's user ID.
+     * @returns `true` if deleted, `false` if not found/unauthorized.
+     */
     async deleteOwned(id: string, userId: string): Promise<boolean> {
       if (!isValidObjectId(id) || !isValidObjectId(userId)) return false;
       if (storageMode === 'mongodb') {
@@ -293,6 +493,13 @@ export const db = {
   },
 
   familyMembers: {
+    /**
+     * Lists family member dietary profiles for a user, optionally filtered to one family group.
+     *
+     * @param userId - Owner's user ID.
+     * @param familyId - Optional family group ID filter.
+     * @returns Array of matching `FamilyMemberRecord` profiles.
+     */
     async listByUser(userId: string, familyId?: string): Promise<FamilyMemberRecord[]> {
       if (!isValidObjectId(userId)) return [];
       if (storageMode === 'mongodb') {
@@ -319,6 +526,13 @@ export const db = {
       );
     },
 
+    /**
+     * Retrieves a single family member profile only if owned by the specified user.
+     *
+     * @param id - Family member ID.
+     * @param userId - Authenticated owner's user ID.
+     * @returns Matching `FamilyMemberRecord` or `null` if missing/unauthorized.
+     */
     async findOwnedById(id: string, userId: string): Promise<FamilyMemberRecord | null> {
       if (!isValidObjectId(id) || !isValidObjectId(userId)) return null;
       if (storageMode === 'mongodb') {
@@ -342,6 +556,12 @@ export const db = {
       return data.familyMembers.find((m) => m.id === id && m.userId === userId) ?? null;
     },
 
+    /**
+     * Creates a new family member health/dietary profile.
+     *
+     * @param input - Member fields (`familyId`, `userId`, `name`, `age`, allergies, restrictions, preferences).
+     * @returns Newly persisted `FamilyMemberRecord`.
+     */
     async create(input: Omit<FamilyMemberRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<FamilyMemberRecord> {
       if (storageMode === 'mongodb') {
         const d = await FamilyMemberModel.create(input);
@@ -372,6 +592,14 @@ export const db = {
       return rec;
     },
 
+    /**
+     * Updates an existing family member profile if owned by the user.
+     *
+     * @param id - Family member ID.
+     * @param userId - Owner's user ID.
+     * @param updates - Partial profile fields to modify.
+     * @returns Updated `FamilyMemberRecord`, or `null` if not found/unauthorized.
+     */
     async updateOwned(
       id: string,
       userId: string,
@@ -411,6 +639,13 @@ export const db = {
       return data.familyMembers[idx];
     },
 
+    /**
+     * Deletes a user-owned family member profile.
+     *
+     * @param id - Family member ID.
+     * @param userId - Owner's user ID.
+     * @returns `true` if deleted, otherwise `false`.
+     */
     async deleteOwned(id: string, userId: string): Promise<boolean> {
       if (!isValidObjectId(id) || !isValidObjectId(userId)) return false;
       if (storageMode === 'mongodb') {
@@ -427,6 +662,13 @@ export const db = {
   },
 
   purchases: {
+    /**
+     * Lists food purchases owned by a user (newest first), optionally scoped to one family group.
+     *
+     * @param userId - Owner's user ID.
+     * @param familyId - Optional family group ID filter.
+     * @returns Sorted array of `PurchaseRecord` items.
+     */
     async listByUser(userId: string, familyId?: string): Promise<PurchaseRecord[]> {
       if (!isValidObjectId(userId)) return [];
       if (storageMode === 'mongodb') {
@@ -458,6 +700,12 @@ export const db = {
         .sort((a, b) => new Date(b.purchasedAt).getTime() - new Date(a.purchasedAt).getTime());
     },
 
+    /**
+     * Saves a new food purchase record to the user's ledger.
+     *
+     * @param input - Purchase details (product, quantity, unit price, total price, date).
+     * @returns Created `PurchaseRecord`.
+     */
     async create(input: Omit<PurchaseRecord, 'id' | 'createdAt'>): Promise<PurchaseRecord> {
       if (storageMode === 'mongodb') {
         const d = await PurchaseHistoryModel.create({
@@ -494,6 +742,13 @@ export const db = {
       return rec;
     },
 
+    /**
+     * Deletes a purchase record if it belongs to the requesting user.
+     *
+     * @param id - Purchase record ID.
+     * @param userId - Owner's user ID.
+     * @returns `true` if deleted, otherwise `false`.
+     */
     async deleteOwned(id: string, userId: string): Promise<boolean> {
       if (!isValidObjectId(id) || !isValidObjectId(userId)) return false;
       if (storageMode === 'mongodb') {
@@ -510,6 +765,13 @@ export const db = {
   },
 
   budgets: {
+    /**
+     * Lists monthly budget configurations for a user (newest month first), optionally for one family group.
+     *
+     * @param userId - Owner's user ID.
+     * @param familyId - Optional family group ID filter.
+     * @returns Array of `MonthlyBudgetRecord` items.
+     */
     async listByUser(userId: string, familyId?: string): Promise<MonthlyBudgetRecord[]> {
       if (!isValidObjectId(userId)) return [];
       if (storageMode === 'mongodb') {
@@ -533,6 +795,12 @@ export const db = {
         .sort((a, b) => b.month.localeCompare(a.month));
     },
 
+    /**
+     * Creates or updates (upserts) the monthly grocery spending limit for a family and `YYYY-MM` month.
+     *
+     * @param input - Budget owner, family ID, `month` string (`YYYY-MM`), `budgetLimit`, and `currency`.
+     * @returns Saved `MonthlyBudgetRecord`.
+     */
     async upsert(input: {
       userId: string;
       familyId: string;

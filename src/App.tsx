@@ -1,21 +1,34 @@
+/**
+ * Root application shell for NutriGuard. Manages authentication state, active family and
+ * screening-member selection, workspace data loading (`families`, `members`, `purchases`,
+ * `budgetSummary`), navigation across all 11 screens (desktop sidebar, sticky header, mobile
+ * drawer, and bottom tab bar), and shared food-analysis/comparison state.
+ */
 import {
+  Check,
+  ChevronDown,
+  ChevronRight,
   ClipboardCheck,
   FileSearch,
   LayoutDashboard,
   Leaf,
   LogOut,
   Menu,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Scale,
   ScanBarcode,
   Settings,
   ShoppingBag,
   Sparkles,
+  UserRound,
   Users,
   Utensils,
   Wallet,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { AlternativesSection } from './components/AlternativesSection.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { BarcodeScannerSection } from './components/BarcodeScannerSection.tsx';
@@ -55,20 +68,54 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'scan', label: 'Scan Product', icon: ScanBarcode, group: 'identify' },
   { id: 'ocr', label: 'OCR Label Scanner', icon: FileSearch, group: 'identify' },
   { id: 'manual', label: 'Manual Food Entry', icon: Utensils, group: 'identify' },
-  { id: 'family', label: 'Family Profiles', icon: Users, group: 'household' },
   { id: 'analysis', label: 'Food Analysis', icon: ClipboardCheck, group: 'intelligence' },
   { id: 'alternatives', label: 'Alternatives', icon: Sparkles, group: 'intelligence' },
   { id: 'compare', label: 'Product Comparison', icon: Scale, group: 'intelligence' },
+  { id: 'family', label: 'Family Profiles', icon: Users, group: 'household' },
   { id: 'purchases', label: 'Purchase History', icon: ShoppingBag, group: 'household' },
   { id: 'budget', label: 'Budget Management', icon: Wallet, group: 'household' },
   { id: 'settings', label: 'Settings', icon: Settings, group: 'household' },
 ];
 
+const MOBILE_PRIMARY_TABS: Array<{ id: NavSection; label: string; icon: ComponentType<{ className?: string }> }> = [
+  { id: 'overview', label: 'Home', icon: LayoutDashboard },
+  { id: 'scan', label: 'Scan', icon: ScanBarcode },
+  { id: 'manual', label: 'Manual', icon: Utensils },
+  { id: 'analysis', label: 'Analysis', icon: ClipboardCheck },
+];
+
+/**
+ * Extracts 1–2 uppercase avatar initials from a display name for the Screening selector.
+ *
+ * @param name - Full or single-word member name.
+ * @returns Up to two uppercase initials, or `'?'` if empty.
+ */
+function getInitials(name: string): string {
+  // Split on any whitespace sequence (`\s+`) so extra spaces don't create blank tokens.
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+/**
+ * Top-level NutriGuard React shell. Coordinates user login state, household data loading
+ * (`api.health`, `api.listFamilies`, `api.listMembers`, `api.listPurchases`,
+ * `api.getBudgetSummary`), re-analysis actions (`api.analyzeWithAgent`), navigation between
+ * dashboard sections, and responsive desktop/mobile layouts.
+ *
+ * @returns Auth screen when signed out, or the full workspace shell once authenticated.
+ */
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [section, setSection] = useState<NavSection>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Shell-only UI states
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
+  const memberDropdownRef = useRef<HTMLDivElement | null>(null);
 
   // Household data
   const [families, setFamilies] = useState<FamilyRecord[]>([]);
@@ -85,6 +132,7 @@ export default function App() {
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
+  // Probe `/api/health` once on mount so Settings can display Gemini/MongoDB availability.
   useEffect(() => {
     api
       .health()
@@ -94,6 +142,35 @@ export default function App() {
       });
   }, []);
 
+  // Close member selector dropdown on outside click or Escape key
+  useEffect(() => {
+    if (!memberDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (memberDropdownRef.current && !memberDropdownRef.current.contains(e.target as Node)) {
+        setMemberDropdownOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMemberDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [memberDropdownOpen]);
+
+  /**
+   * Fetches members, purchases, and the monthly budget summary in parallel for one family
+   * group, preserving the currently selected member if they still belong to that family.
+   *
+   * @param familyId - Active family group ID.
+   * @param month - Budget month key in `YYYY-MM` format.
+   * @returns Promise that resolves once household state updates.
+   */
   const loadFamilyScopedData = useCallback(
     async (familyId: string, month: string) => {
       if (!familyId) return;
@@ -117,6 +194,12 @@ export default function App() {
     []
   );
 
+  /**
+   * Loads all family groups for the signed-in user, picks an active family (keeping the
+   * current one if still present), and triggers `loadFamilyScopedData` for that family.
+   *
+   * @returns Promise that resolves after workspace state settles.
+   */
   const loadAllWorkspace = useCallback(async () => {
     setLoadingWorkspace(true);
     setWorkspaceError(null);
@@ -138,18 +221,25 @@ export default function App() {
     }
   }, [activeFamilyId, budgetMonth, loadFamilyScopedData]);
 
+  // Trigger initial workspace load as soon as a user signs in or switches accounts.
   useEffect(() => {
     if (user) {
       void loadAllWorkspace();
     }
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Reload members, purchases, and budget stats whenever the active family or month changes.
   useEffect(() => {
     if (user && activeFamilyId) {
       void loadFamilyScopedData(activeFamilyId, budgetMonth);
     }
   }, [user, activeFamilyId, budgetMonth, loadFamilyScopedData]);
 
+  /**
+   * Clears the auth token and resets all household, analysis, and comparison state on sign-out.
+   *
+   * @returns Nothing.
+   */
   const handleLogout = () => {
     setAuthToken(null);
     setUser(null);
@@ -164,11 +254,24 @@ export default function App() {
     setSection('overview');
   };
 
+  /**
+   * Stores a newly generated food intelligence report and switches to the Food Analysis view.
+   *
+   * @param report - Completed agent analysis report returned by any entry/scanner screen.
+   * @returns Nothing.
+   */
   const handleAnalysisComplete = (report: AgentAnalysisReport) => {
     setLatestReport(report);
     setSection('analysis');
   };
 
+  /**
+   * Appends a product to the comparison queue (capped at 4 items) while ignoring duplicates
+   * matched by barcode or internal product ID.
+   *
+   * @param product - Product object to queue for side-by-side comparison.
+   * @returns Nothing.
+   */
   const handleAddToComparison = (product: ProductData) => {
     setComparisonProducts((prev) => {
       if (prev.length >= 4) return prev;
@@ -183,6 +286,13 @@ export default function App() {
     });
   };
 
+  /**
+   * Runs a fresh agent analysis for an alternative product's barcode against the currently
+   * selected family member and opens the Food Analysis screen with the result.
+   *
+   * @param barcode - Product barcode chosen from the Alternatives view.
+   * @returns Promise that resolves once analysis finishes or sets `workspaceError`.
+   */
   const handleInspectBarcode = async (barcode: string) => {
     try {
       const { report } = await api.analyzeWithAgent({
@@ -198,8 +308,16 @@ export default function App() {
     }
   };
 
+  /**
+   * Re-evaluates the current product against whichever family member is currently selected,
+   * preserving `verifiedByUser` for OCR or manual products and picking the matching agent task.
+   *
+   * @param product - Product currently shown in the Food Analysis report.
+   * @returns Promise that resolves once the updated report is stored.
+   */
   const handleReanalyzeForMember = async (product: ProductData) => {
     try {
+      // Choose the original analysis pipeline based on where the product data came from.
       const taskType =
         product.source === 'open_food_facts' && product.barcode
           ? 'barcode_analysis'
@@ -219,6 +337,13 @@ export default function App() {
     }
   };
 
+  /**
+   * Patches only the `alternatives` slice onto `latestReport` when the Alternatives screen
+   * completes a search or category refinement.
+   *
+   * @param alternatives - Updated alternative candidates and exclusion counts.
+   * @returns Nothing.
+   */
   const handleUpdateAlternatives = (alternatives: AlternativeSearchResult) => {
     setLatestReport((prev) => (prev ? { ...prev, alternatives } : prev));
   };
@@ -231,20 +356,40 @@ export default function App() {
   const selectedMember = members.find((m) => m.id === selectedMemberId) ?? null;
   const currentNav = NAV_ITEMS.find((n) => n.id === section) ?? NAV_ITEMS[0];
   const currency = user.currency || 'USD';
+  const isMoreSectionActive = !MOBILE_PRIMARY_TABS.some((t) => t.id === section);
 
+  /**
+   * Switches the visible workspace section and closes transient mobile/dropdown menus.
+   *
+   * @param next - Target navigation section ID.
+   * @returns Nothing.
+   */
   const navigateTo = (next: NavSection) => {
     setSection(next);
     setMobileMenuOpen(false);
+    setMemberDropdownOpen(false);
     setWorkspaceError(null);
   };
 
-  const renderNavGroup = (title: string, group: NavItem['group']) => {
+  /**
+   * Renders one grouped set of sidebar navigation buttons (`main`, `identify`, `intelligence`,
+   * or `household`), adapting labels and badges for compact vs. expanded sidebar width.
+   *
+   * @param title - Uppercase section heading shown above expanded nav items.
+   * @param group - Navigation group key used to filter `NAV_ITEMS`.
+   * @param collapsed - Whether the desktop sidebar is collapsed into icon-only mode.
+   * @returns JSX element for the sidebar group.
+   */
+  const renderNavGroup = (title: string, group: NavItem['group'], collapsed = false) => {
     const items = NAV_ITEMS.filter((i) => i.group === group);
     return (
-      <div className="space-y-0.5">
-        {title && (
-          <p className="px-3 pt-4 pb-1.5 text-[11px] font-medium text-[#5A6E62]">{title}</p>
+      <div className="space-y-1">
+        {title && !collapsed && (
+          <p className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-surface-400)]">
+            {title}
+          </p>
         )}
+        {title && collapsed && <div className="my-2 mx-2 border-t border-[var(--color-surface-200)]" />}
         {items.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
@@ -253,14 +398,39 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => navigateTo(item.id)}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              title={collapsed ? item.label : undefined}
+              aria-label={item.label}
+              aria-current={active ? 'page' : undefined}
+              className={`group relative w-full flex items-center ${
+                collapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-3 py-2'
+              } text-sm font-medium rounded-xl transition-all duration-150 whitespace-nowrap cursor-pointer ${
                 active
-                  ? 'bg-[#E9F5EC] text-[#14532D]'
-                  : 'text-[#33463B] hover:bg-[#F2F6F3] hover:text-[#111C16]'
+                  ? 'bg-[var(--color-primary-50)] text-[var(--color-primary-800)] font-semibold shadow-xs'
+                  : 'text-[var(--color-surface-600)] hover:bg-[var(--color-surface-100)] hover:text-[var(--color-surface-900)]'
               }`}
             >
-              <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#15803D]' : 'text-[#5A6E62]'}`} />
-              <span className="truncate">{item.label}</span>
+              {/* Accent bar on active item */}
+              <span
+                aria-hidden="true"
+                className={`absolute left-0 top-1/2 -translate-y-1/2 w-1 rounded-r-full transition-all duration-200 ${
+                  active
+                    ? 'h-5 bg-[var(--color-primary-600)] opacity-100'
+                    : 'h-0 bg-transparent opacity-0'
+                }`}
+              />
+              <Icon
+                className={`w-4 h-4 shrink-0 transition-colors ${
+                  active
+                    ? 'text-[var(--color-primary-700)]'
+                    : 'text-[var(--color-surface-400)] group-hover:text-[var(--color-surface-700)]'
+                }`}
+              />
+              {!collapsed && <span className="truncate">{item.label}</span>}
+              {!collapsed && item.id === 'compare' && comparisonProducts.length > 0 && (
+                <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-full bg-[var(--color-primary-100)] text-[var(--color-primary-800)]">
+                  {comparisonProducts.length}
+                </span>
+              )}
             </button>
           );
         })}
@@ -269,76 +439,164 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAF9] text-[#111C16] flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 bg-white border-r border-[#E4EAE6] min-h-screen sticky top-0 h-screen">
-        <div className="h-16 px-5 border-b border-[#E4EAE6] flex items-center gap-2.5 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-[#15803D] flex items-center justify-center">
-            <Leaf className="w-4 h-4 text-white" />
-          </div>
-          <span className="font-display text-lg font-bold tracking-tight text-[#111C16] whitespace-nowrap">
-            FamCare
-          </span>
+    <div className="min-h-screen bg-[var(--color-surface-50)] text-[var(--color-surface-900)] flex">
+      {/* Desktop Collapsible Sidebar */}
+      <aside
+        className={`hidden lg:flex lg:flex-col shrink-0 bg-white border-r border-[var(--color-surface-200)] min-h-screen sticky top-0 h-screen transition-[width] duration-200 ease-out z-20 ${
+          sidebarCollapsed ? 'w-[74px]' : 'w-64'
+        }`}
+      >
+        {/* Brand + Collapse Toggle */}
+        <div
+          className={`h-16 border-b border-[var(--color-surface-200)] flex items-center shrink-0 ${
+            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+          }`}
+        >
+          {!sidebarCollapsed ? (
+            <div className="flex items-center gap-2.5 min-w-0">
+                <img src="/logofam.png" alt="FamCare" className="w-10 h-10" />
+              <div className="min-w-0">
+                <span className="font-display text-lg font-bold tracking-tight text-[var(--color-surface-900)] whitespace-nowrap">
+                  FamCare
+                </span>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              title="Expand sidebar"
+              aria-label="Expand sidebar"
+              className="w-9 h-9 rounded-xl bg-gradient-to-br from-[var(--color-primary-600)] to-[var(--color-primary-800)] flex items-center justify-center shadow-xs cursor-pointer"
+            >
+              <img src="/logofam.png" alt="FamCare" className="w-8 h-8" />
+            </button>
+          )}
+
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+              className="p-1.5 text-[var(--color-surface-400)] hover:text-[var(--color-surface-800)] hover:bg-[var(--color-surface-100)] rounded-lg cursor-pointer"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
-          {renderNavGroup('', 'main')}
-          {renderNavGroup('Product Identification', 'identify')}
-          {renderNavGroup('Food Intelligence', 'intelligence')}
-          {renderNavGroup('Household & Budget', 'household')}
+        {/* Expand button row when collapsed */}
+        {sidebarCollapsed && (
+          <div className="px-2 pt-3 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              title="Expand sidebar"
+              aria-label="Expand sidebar"
+              className="p-2 text-[var(--color-surface-500)] hover:text-[var(--color-surface-900)] hover:bg-[var(--color-surface-100)] rounded-xl cursor-pointer"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Navigation Groups */}
+        <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
+          {renderNavGroup('', 'main', sidebarCollapsed)}
+          {renderNavGroup('Identification', 'identify', sidebarCollapsed)}
+          {renderNavGroup('Intelligence', 'intelligence', sidebarCollapsed)}
+          {renderNavGroup('Household & Budget', 'household', sidebarCollapsed)}
         </nav>
 
-        <div className="p-4 border-t border-[#E4EAE6] space-y-2.5 shrink-0">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-[#111C16] truncate">{user.name}</p>
-            <p className="text-[11px] text-[#5A6E62] truncate">{user.email}</p>
-          </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#4B5E53] hover:text-[#111C16] bg-[#F8FAF9] hover:bg-[#EDF2EE] border border-[#E4EAE6] rounded-lg transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
-          </button>
+        {/* User Footer */}
+        <div className="p-3 border-t border-[var(--color-surface-200)] bg-[var(--color-surface-50)]/60 shrink-0">
+          {sidebarCollapsed ? (
+            <div className="flex flex-col items-center gap-2">
+              <div
+                title={`${user.name} (${user.email})`}
+                className="w-9 h-9 rounded-full bg-[var(--color-primary-100)] text-[var(--color-primary-800)] font-bold text-xs flex items-center justify-center border border-[var(--color-primary-200)]"
+              >
+                {getInitials(user.name)}
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Sign Out"
+                aria-label="Sign Out"
+                className="p-2 text-[var(--color-surface-500)] hover:text-[var(--color-danger-700)] hover:bg-[var(--color-danger-50)] rounded-lg cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-[var(--color-primary-100)] text-[var(--color-primary-800)] font-bold text-xs flex items-center justify-center border border-[var(--color-primary-200)] shrink-0">
+                  {getInitials(user.name)}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--color-surface-900)] truncate">{user.name}</p>
+                  <p className="text-[11px] text-[var(--color-surface-500)] truncate">{user.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[var(--color-surface-700)] hover:text-[var(--color-danger-700)] bg-white hover:bg-[var(--color-danger-50)] border border-[var(--color-surface-200)] hover:border-[var(--color-danger-200)] rounded-xl transition-colors cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          )}
         </div>
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/40"
+            className="fixed inset-0 bg-[var(--color-surface-900)]/35 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-10 w-72 max-w-[85vw] bg-white h-full flex flex-col border-r border-[#E4EAE6]">
-            <div className="h-14 px-4 border-b border-[#E4EAE6] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-md bg-[#15803D] flex items-center justify-center">
-                  <Leaf className="w-4 h-4 text-white" />
+          <div className="relative z-10 w-72 max-w-[85vw] bg-white h-full flex flex-col border-r border-[var(--color-surface-200)] shadow-dropdown drawer-enter">
+            <div className="h-16 px-4 border-b border-[var(--color-surface-200)] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[var(--color-primary-600)] to-[var(--color-primary-800)] flex items-center justify-center">
+                  <img src="/logofam.png" alt="FamCare" className="w-8 h-8" />
                 </div>
-                <span className="font-display text-base font-bold text-[#111C16]">FamCare</span>
+                <span className="font-display text-base font-bold text-[var(--color-surface-900)]">FamCare</span>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation menu"
-                className="p-2 text-[#4B5E53] hover:text-[#111C16]"
+                className="p-2 text-[var(--color-surface-500)] hover:text-[var(--color-surface-900)] rounded-lg hover:bg-[var(--color-surface-100)] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+            <nav aria-label="Mobile drawer navigation" className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
               {renderNavGroup('', 'main')}
-              {renderNavGroup('Product Identification', 'identify')}
-              {renderNavGroup('Food Intelligence', 'intelligence')}
+              {renderNavGroup('Identification', 'identify')}
+              {renderNavGroup('Intelligence', 'intelligence')}
               {renderNavGroup('Household & Budget', 'household')}
             </nav>
-            <div className="p-4 border-t border-[#E4EAE6]">
+            <div className="p-4 border-t border-[var(--color-surface-200)] bg-[var(--color-surface-50)] space-y-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-[var(--color-primary-100)] text-[var(--color-primary-800)] font-bold text-xs flex items-center justify-center shrink-0">
+                  {getInitials(user.name)}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--color-surface-900)] truncate">{user.name}</p>
+                  <p className="text-[11px] text-[var(--color-surface-500)] truncate">{user.email}</p>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#4B5E53] bg-[#F8FAF9] border border-[#E4EAE6] rounded-lg"
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[var(--color-surface-700)] bg-white border border-[var(--color-surface-200)] rounded-xl cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Sign Out</span>
@@ -349,65 +607,155 @@ export default function App() {
       )}
 
       {/* Main Viewport */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Clean Contextual Top Bar */}
-        <header className="h-16 bg-white border-b border-[#E4EAE6] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-0">
+        {/* Sticky Translucent Blur Header */}
+        <header className="h-16 bg-white/80 backdrop-blur-md border-b border-[var(--color-surface-200)] px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 text-[#4B5E53] hover:text-[#111C16] rounded-md"
+              className="lg:hidden p-2 -ml-1 text-[var(--color-surface-600)] hover:text-[var(--color-surface-900)] hover:bg-[var(--color-surface-100)] rounded-xl cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-[#5A6E62] hidden sm:inline whitespace-nowrap">
+            <div className="flex items-center gap-1.5 sm:gap-2 text-sm min-w-0">
+              <span className="text-xs font-medium text-[var(--color-surface-500)] hidden sm:inline whitespace-nowrap">
                 {activeFamily?.name || 'Household'}
               </span>
-              <span className="text-[#CBD8D0] hidden sm:inline" aria-hidden="true">
-                /
-              </span>
-              <span className="font-display font-semibold text-[#111C16] truncate">
+              <ChevronRight className="w-3.5 h-3.5 text-[var(--color-surface-300)] hidden sm:inline shrink-0" aria-hidden="true" />
+              <span className="font-display font-bold text-[var(--color-surface-900)] truncate text-sm sm:text-base">
                 {currentNav.label}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="active-member-select"
-                className="hidden md:inline text-xs text-[#5A6E62] whitespace-nowrap"
-              >
+          {/* Polished Screening Member Selector Dropdown with Avatar Initials */}
+          <div className="relative shrink-0" ref={memberDropdownRef}>
+            <button
+              type="button"
+              id="active-member-select"
+              aria-haspopup="listbox"
+              aria-expanded={memberDropdownOpen}
+              onClick={() => setMemberDropdownOpen((open) => !open)}
+              className="flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 bg-white hover:bg-[var(--color-surface-50)] border border-[var(--color-surface-200)] hover:border-[var(--color-primary-300)] rounded-full shadow-xs transition-all cursor-pointer max-w-[190px] sm:max-w-[260px]"
+            >
+              {selectedMember ? (
+                <span className="w-6 h-6 rounded-full bg-[var(--color-primary-100)] text-[var(--color-primary-800)] border border-[var(--color-primary-200)] text-[11px] font-bold flex items-center justify-center shrink-0">
+                  {getInitials(selectedMember.name)}
+                </span>
+              ) : (
+                <span className="w-6 h-6 rounded-full bg-[var(--color-surface-100)] text-[var(--color-surface-500)] flex items-center justify-center shrink-0">
+                  <UserRound className="w-3.5 h-3.5" />
+                </span>
+              )}
+              <span className="hidden md:inline text-[11px] font-medium text-[var(--color-surface-500)] whitespace-nowrap">
                 Screening:
-              </label>
-              <select
-                id="active-member-select"
-                value={selectedMemberId || ''}
-                onChange={(e) => setSelectedMemberId(e.target.value || null)}
-                className="px-3 py-1.5 text-xs font-medium bg-[#F8FAF9] border border-[#D4DFD8] rounded-lg text-[#111C16] max-w-[165px] truncate focus:outline-none focus:ring-2 focus:ring-[#15803D]/25 focus:border-[#15803D]"
+              </span>
+              <span className="text-xs font-semibold text-[var(--color-surface-900)] truncate">
+                {selectedMember ? selectedMember.name : 'No member'}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[var(--color-surface-400)] shrink-0 transition-transform duration-150 ${
+                  memberDropdownOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {memberDropdownOpen && (
+              <div
+                role="listbox"
+                aria-label="Select family member for screening"
+                className="absolute right-0 mt-2 w-64 bg-white border border-[var(--color-surface-200)] rounded-2xl shadow-dropdown py-1.5 z-50 dropdown-enter"
               >
-                <option value="">No member selected</option>
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+                <div className="px-3.5 py-2 border-b border-[var(--color-surface-100)]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-surface-500)]">
+                    Active Screening Profile
+                  </p>
+                </div>
+
+                <div className="max-h-64 overflow-y-auto py-1">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={!selectedMemberId}
+                    onClick={() => {
+                      setSelectedMemberId(null);
+                      setMemberDropdownOpen(false);
+                    }}
+                    className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-xs transition-colors cursor-pointer ${
+                      !selectedMemberId
+                        ? 'bg-[var(--color-primary-50)] text-[var(--color-primary-800)] font-semibold'
+                        : 'text-[var(--color-surface-700)] hover:bg-[var(--color-surface-50)]'
+                    }`}
+                  >
+                    <span className="w-7 h-7 rounded-full bg-[var(--color-surface-100)] text-[var(--color-surface-500)] flex items-center justify-center shrink-0">
+                      <UserRound className="w-3.5 h-3.5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate">No member selected</p>
+                      <p className="text-[10px] text-[var(--color-surface-500)] font-normal">
+                        General nutritional check only
+                      </p>
+                    </div>
+                    {!selectedMemberId && <Check className="w-3.5 h-3.5 text-[var(--color-primary-700)] shrink-0" />}
+                  </button>
+
+                  {members.map((m) => {
+                    const isSelected = m.id === selectedMemberId;
+                    const alertCount = m.allergies.length + m.dietaryRestrictions.length;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setSelectedMemberId(m.id);
+                          setMemberDropdownOpen(false);
+                        }}
+                        className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-xs transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[var(--color-primary-50)] text-[var(--color-primary-800)] font-semibold'
+                            : 'text-[var(--color-surface-700)] hover:bg-[var(--color-surface-50)]'
+                        }`}
+                      >
+                        <span
+                          className={`w-7 h-7 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 border ${
+                            isSelected
+                              ? 'bg-[var(--color-primary-600)] text-white border-[var(--color-primary-600)]'
+                              : 'bg-[var(--color-accent-50)] text-[var(--color-accent-800)] border-[var(--color-accent-200)]'
+                          }`}
+                        >
+                          {getInitials(m.name)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate">{m.name}</p>
+                          <p className="text-[10px] text-[var(--color-surface-500)] font-normal truncate">
+                            {alertCount > 0
+                              ? `${alertCount} health rule${alertCount > 1 ? 's' : ''} active`
+                              : 'No dietary rules'}
+                          </p>
+                        </div>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-[var(--color-primary-700)] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </header>
 
-        {/* Main Content Area */}
+        {/* Main Content Area with Smooth Section Transition */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1320px] w-full mx-auto">
           {workspaceError && (
-            <div className="mb-6 p-3.5 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-center justify-between">
-              <span>{workspaceError}</span>
+            <div className="mb-6 p-3.5 rounded-xl bg-[var(--color-danger-50)] border border-[var(--color-danger-200)] text-xs text-[var(--color-danger-700)] flex items-center justify-between shadow-xs">
+              <span className="font-medium">{workspaceError}</span>
               <button
                 type="button"
                 onClick={() => setWorkspaceError(null)}
-                className="text-[#991B1B] hover:underline ml-4 cursor-pointer"
+                className="text-[var(--color-danger-700)] font-semibold hover:underline ml-4 cursor-pointer"
               >
                 Dismiss
               </button>
@@ -416,15 +764,15 @@ export default function App() {
 
           {loadingWorkspace && families.length === 0 ? (
             <div className="space-y-4">
-              <div className="h-8 w-64 bg-[#E4EAE6]/70 rounded-lg animate-pulse" />
+              <div className="h-8 w-64 skeleton" />
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {[1, 2, 3, 4].map((n) => (
-                  <div key={n} className="h-28 bg-white border border-[#E4EAE6] rounded-xl animate-pulse" />
+                  <div key={n} className="h-28 card skeleton" />
                 ))}
               </div>
             </div>
           ) : (
-            <>
+            <div key={section} className="section-transition">
               {section === 'overview' && (
                 <OverviewSection
                   familyName={activeFamily?.name || 'Household'}
@@ -551,9 +899,62 @@ export default function App() {
                   onFamiliesChanged={loadAllWorkspace}
                 />
               )}
-            </>
+            </div>
           )}
         </main>
+
+        {/* Mobile Bottom Tab Bar */}
+        <nav
+          aria-label="Quick mobile navigation"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/90 backdrop-blur-md border-t border-[var(--color-surface-200)] px-2 py-1 flex items-center justify-around shadow-dropdown"
+        >
+          {MOBILE_PRIMARY_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = section === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => navigateTo(tab.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex flex-col items-center justify-center py-1.5 px-3 rounded-xl transition-colors cursor-pointer ${
+                  active
+                    ? 'text-[var(--color-primary-700)] font-semibold'
+                    : 'text-[var(--color-surface-500)] hover:text-[var(--color-surface-900)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-0 w-6 h-0.5 rounded-full transition-all duration-200 ${
+                    active ? 'bg-[var(--color-primary-600)] opacity-100' : 'opacity-0'
+                  }`}
+                />
+                <Icon className={`w-5 h-5 transition-transform duration-150 ${active ? 'scale-105' : ''}`} />
+                <span className="text-[10px] mt-0.5 tracking-tight">{tab.label}</span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="More sections"
+            className={`relative flex flex-col items-center justify-center py-1.5 px-3 rounded-xl transition-colors cursor-pointer ${
+              isMoreSectionActive
+                ? 'text-[var(--color-primary-700)] font-semibold'
+                : 'text-[var(--color-surface-500)] hover:text-[var(--color-surface-900)]'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`absolute top-0 w-6 h-0.5 rounded-full transition-all duration-200 ${
+                isMoreSectionActive ? 'bg-[var(--color-primary-600)] opacity-100' : 'opacity-0'
+              }`}
+            />
+            <MoreHorizontal className="w-5 h-5" />
+            <span className="text-[10px] mt-0.5 tracking-tight">More</span>
+          </button>
+        </nav>
       </div>
     </div>
   );

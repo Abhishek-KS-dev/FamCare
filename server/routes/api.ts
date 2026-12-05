@@ -1,5 +1,11 @@
+/**
+ * Express API router mounted at `/api`. Defines authentication, family/member CRUD,
+ * Open Food Facts & IFCT product lookups, Gemini Vision OCR label extraction,
+ * Food Intelligence Agent analysis/alternatives/comparison, purchase ledger, and budget routes.
+ */
 import bcrypt from 'bcryptjs';
-import { Router, type Response } from 'express';
+import crypto from 'crypto';
+import { Router, type Request, type Response } from 'express';
 import { db, getStorageStatus } from '../db/store.ts';
 import {
   requireAuth,
@@ -13,6 +19,11 @@ import {
   deriveAlternativeSearchTerms,
   evaluateAlternativeCandidates,
 } from '../services/deterministicRules.ts';
+import {
+  resolveAppUrl,
+  sendPasswordResetEmail,
+  sendVerificationEmail,
+} from '../services/email.ts';
 import {
   getGeminiClient,
   runFoodComparisonAgent,
@@ -28,6 +39,192 @@ import type { ProductData, ProductNutriments } from '../types.ts';
 
 export const apiRouter = Router();
 
+const VERIFICATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
+const AUTH_RATE_LIMIT_MAX = 5;
+const AUTH_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+
+// In-memory sliding window timestamps keyed by `${scope}:ip:${ip}` and `${scope}:email:${email}`.
+const authRateLimitBuckets = new Map<string, number[]>();
+
+/**
+ * Computes the SHA-256 hex digest of a raw single-use auth token so plaintext tokens
+ * are never stored in the database.
+ *
+ * @param rawToken - Plain hex token received from an email link or request payload.
+ * @returns Lowercase SHA-256 hex digest string.
+ */
+function hashAuthToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+/**
+ * Generates a cryptographically random 32-byte token along with its SHA-256 database hash
+ * and ISO expiration timestamp.
+ *
+ * @param ttlMs - Token validity duration in milliseconds (24h for verification, 1h for reset).
+ * @returns `{ rawToken, tokenHash, expiresIso }`.
+ */
+function createSingleUseToken(ttlMs: number): {
+  rawToken: string;
+  tokenHash: string;
+  expiresIso: string;
+} {
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  return {
+    rawToken,
+    tokenHash: hashAuthToken(rawToken),
+    expiresIso: new Date(Date.now() + ttlMs).toISOString(),
+  };
+}
+
+/**
+ * Extracts the client IP address from forwarded headers or socket metadata for rate limiting.
+ *
+ * @param req - Incoming Express request.
+ * @returns Best-effort client IP string.
+ */
+function getClientIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+/**
+ * Derives the current request origin (`protocol://host`) as a fallback when `APP_URL` is unset.
+ *
+ * @param req - Incoming Express request.
+ * @returns Request origin URL or `undefined` if host header is unavailable.
+ */
+function getRequestOrigin(req: Request): string | undefined {
+  const host = req.get('host');
+  if (!host) return undefined;
+  const protoHeader = req.headers['x-forwarded-proto'];
+  const proto =
+    typeof protoHeader === 'string' && protoHeader.trim()
+      ? protoHeader.split(',')[0].trim()
+      : req.protocol || 'http';
+  return `${proto}://${host}`;
+}
+
+/**
+ * Records a request timestamp against one sliding-window rate-limit bucket and checks
+ * whether the caller has exceeded `AUTH_RATE_LIMIT_MAX` requests within `AUTH_RATE_LIMIT_WINDOW_MS`.
+ *
+ * @param key - Bucket identifier (`<route>:ip:<ip>` or `<route>:email:<email>`).
+ * @param now - Current epoch timestamp in milliseconds.
+ * @returns `{ allowed: true }` or `{ allowed: false, retryAfterSeconds }`.
+ */
+function consumeRateLimitBucket(
+  key: string,
+  now: number
+): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
+  const cutoff = now - AUTH_RATE_LIMIT_WINDOW_MS;
+  const recent = (authRateLimitBuckets.get(key) || []).filter((ts) => ts > cutoff);
+
+  // Periodically prune stale map entries so long-running processes do not leak memory.
+  if (authRateLimitBuckets.size > 5000) {
+    for (const [bucketKey, timestamps] of authRateLimitBuckets.entries()) {
+      const alive = timestamps.filter((ts) => ts > cutoff);
+      if (alive.length === 0) {
+        authRateLimitBuckets.delete(bucketKey);
+      } else {
+        authRateLimitBuckets.set(bucketKey, alive);
+      }
+    }
+  }
+
+  if (recent.length >= AUTH_RATE_LIMIT_MAX) {
+    const oldest = recent[0];
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + AUTH_RATE_LIMIT_WINDOW_MS - now) / 1000));
+    authRateLimitBuckets.set(key, recent);
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  recent.push(now);
+  authRateLimitBuckets.set(key, recent);
+  return { allowed: true };
+}
+
+/**
+ * Enforces per-IP and per-email in-memory rate limits (5 requests per 15 minutes) on sensitive
+ * authentication endpoints, sending HTTP `429` with `Retry-After` if exceeded.
+ *
+ * @param scope - Endpoint scope identifier (`login`, `forgot-password`, `resend-verification`).
+ * @param req - Incoming Express request.
+ * @param res - Express response used when returning HTTP 429.
+ * @param email - Optional normalized target email address.
+ * @returns `true` if allowed to proceed, or `false` if blocked with a 429 response.
+ */
+function checkAuthRateLimit(scope: string, req: Request, res: Response, email?: string): boolean {
+  const now = Date.now();
+  const ip = getClientIp(req);
+  const keys = [`${scope}:ip:${ip}`];
+  if (email) {
+    keys.push(`${scope}:email:${email}`);
+  }
+
+  for (const key of keys) {
+    const result = consumeRateLimitBucket(key, now);
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.retryAfterSeconds));
+      res.status(429).json({
+        error: 'Too many attempts. Please wait a few minutes and try again.',
+      });
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Shared handler for `GET` and `POST /api/auth/verify-email`.
+ * Validates the raw verification token against its stored SHA-256 hash and 24-hour expiry,
+ * marks the account verified, and clears the single-use token.
+ *
+ * @param rawToken - Plain hex token supplied via query string or JSON body.
+ * @param res - Express response returning success or 400 error JSON.
+ * @returns Promise resolving after the response is sent.
+ */
+async function handleVerifyEmailToken(rawToken: string, res: Response): Promise<void> {
+  const token = rawToken.trim();
+  if (!token) {
+    res.status(400).json({ error: 'Verification token is required.' });
+    return;
+  }
+
+  const user = await db.users.findByVerificationTokenHash(hashAuthToken(token));
+  if (!user) {
+    res.status(400).json({ error: 'Verification link is invalid or has already been used.' });
+    return;
+  }
+
+  const expiresMs = user.verificationExpires ? new Date(user.verificationExpires).getTime() : 0;
+  if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+    await db.users.update(user.id, { verificationTokenHash: null, verificationExpires: null });
+    res.status(400).json({ error: 'Verification link has expired. Please request a new verification email.' });
+    return;
+  }
+
+  await db.users.update(user.id, {
+    emailVerified: true,
+    verificationTokenHash: null,
+    verificationExpires: null,
+  });
+
+  res.json({ ok: true, message: 'Email verified successfully. You can now sign in.' });
+}
+
+/**
+ * Sanitizes a client-submitted product object (from OCR verification, manual entry, or comparison)
+ * into a server-validated `ProductData` record, deriving salt/sodium equivalents and listing missing fields.
+ *
+ * @param body - Raw JSON object sent from the frontend.
+ * @param source - Verified data origin tag (`ocr_verified`, `manual_entry`, `open_food_facts`, etc.).
+ * @returns Normalized `ProductData`, or `null` if the required product name is empty.
+ */
 function buildProductFromClientPayload(
   body: Record<string, unknown>,
   source: 'ocr_verified' | 'manual_entry' | 'open_food_facts' | 'ifct_2017' | 'prepared_dish_db'
@@ -52,6 +249,7 @@ function buildProductFromClientPayload(
     fiber: sanitizeOptionalNumber(rawNutriments.fiber, 0, 1000),
   };
 
+  // Derive missing sodium or salt using standard 2.5x ratio (salt = sodium * 2.5)
   if (nutriments.sodium === null && nutriments.salt !== null) {
     nutriments.sodium = Math.round((nutriments.salt / 2.5) * 1000) / 1000;
   } else if (nutriments.salt === null && nutriments.sodium !== null) {
@@ -118,6 +316,15 @@ function buildProductFromClientPayload(
 // ==========================================
 // System Health (Non-sensitive)
 // ==========================================
+/**
+ * GET /api/health — Public health check (no auth required).
+ * Receives nothing and responds with server status, database mode, Gemini availability,
+ * and external food API identifier (`{ ok, storageMode, storageNotice, geminiConfigured, externalFoodApi }`).
+ *
+ * @param _req - Express request object (unused).
+ * @param res - Express response object returning JSON health status.
+ * @returns Nothing; sends JSON response.
+ */
 apiRouter.get('/health', (_req, res: Response) => {
   const storage = getStorageStatus();
   const geminiConfigured = Boolean(
@@ -135,6 +342,16 @@ apiRouter.get('/health', (_req, res: Response) => {
 // ==========================================
 // Authentication & User Profile
 // ==========================================
+/**
+ * POST /api/auth/register — Public route (no auth required).
+ * Receives `{ name, email, password, familyName?, currency? }`, hashes the password with bcrypt,
+ * creates an unverified user + default family group + 24-hour verification token, sends the
+ * verification email, and responds with HTTP 201 `{ requiresVerification: true, email, message }`.
+ *
+ * @param req - Express request carrying registration fields in `req.body`.
+ * @param res - Express response prompting email verification, or 400/409/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/auth/register', async (req, res: Response) => {
   try {
     const name = sanitizeString(req.body?.name, 100);
@@ -163,14 +380,29 @@ apiRouter.post('/auth/register', async (req, res: Response) => {
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
-    const user = await db.users.create({ name, email, passwordHash, currency });
-    const defaultFamily = await db.families.create(user.id, familyName);
+    const { rawToken, tokenHash, expiresIso } = createSingleUseToken(VERIFICATION_TOKEN_TTL_MS);
+    const user = await db.users.create({
+      name,
+      email,
+      passwordHash,
+      currency,
+      emailVerified: false,
+      verificationTokenHash: tokenHash,
+      verificationExpires: expiresIso,
+    });
+    await db.families.create(user.id, familyName);
 
-    const token = signToken({ userId: user.id, email: user.email });
+    const verifyLink = `${resolveAppUrl(getRequestOrigin(req))}/?verify=${encodeURIComponent(rawToken)}`;
+    try {
+      await sendVerificationEmail(user.email, verifyLink);
+    } catch (mailErr) {
+      console.error('Send verification email error:', mailErr);
+    }
+
     res.status(201).json({
-      token,
-      user: { id: user.id, name: user.name, email: user.email, currency: user.currency },
-      defaultFamily,
+      requiresVerification: true,
+      email: user.email,
+      message: 'Account created! Check your email to verify your account before signing in.',
     });
   } catch (err) {
     console.error('Register error:', err);
@@ -178,6 +410,191 @@ apiRouter.post('/auth/register', async (req, res: Response) => {
   }
 });
 
+/**
+ * GET /api/auth/verify-email — Public route (no auth required).
+ * Reads `token` from the query string (`?token=...`), validates the SHA-256 hash and 24-hour
+ * expiry, marks the user's email as verified, and clears the single-use verification token.
+ *
+ * @param req - Express request carrying `?token=...`.
+ * @param res - Express response returning verification confirmation or HTTP 400 error.
+ * @returns Promise resolving after response is sent.
+ */
+apiRouter.get('/auth/verify-email', async (req, res: Response) => {
+  try {
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    await handleVerifyEmailToken(token, res);
+  } catch (err) {
+    console.error('Verify email (GET) error:', err);
+    res.status(500).json({ error: 'Unable to verify email address.' });
+  }
+});
+
+/**
+ * POST /api/auth/verify-email — Public route (no auth required).
+ * Reads `{ token }` from `req.body`, validates the SHA-256 hash and 24-hour expiry, marks the
+ * user's email as verified, and clears the single-use verification token.
+ *
+ * @param req - Express request carrying `{ token }` in `req.body`.
+ * @param res - Express response returning verification confirmation or HTTP 400 error.
+ * @returns Promise resolving after response is sent.
+ */
+apiRouter.post('/auth/verify-email', async (req, res: Response) => {
+  try {
+    const token = typeof req.body?.token === 'string' ? req.body.token : '';
+    await handleVerifyEmailToken(token, res);
+  } catch (err) {
+    console.error('Verify email (POST) error:', err);
+    res.status(500).json({ error: 'Unable to verify email address.' });
+  }
+});
+
+/**
+ * POST /api/auth/resend-verification — Public route, rate-limited (5 req / 15 min per IP & email).
+ * Receives `{ email }`, issues a fresh 24-hour verification token if an unverified account exists,
+ * sends the verification email, and always returns a generic success message to avoid enumeration.
+ *
+ * @param req - Express request carrying `{ email }` in `req.body`.
+ * @param res - Express response returning a generic success message or HTTP 400/429.
+ * @returns Promise resolving after response is sent.
+ */
+apiRouter.post('/auth/resend-verification', async (req, res: Response) => {
+  try {
+    const email = sanitizeString(req.body?.email, 160).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    if (!checkAuthRateLimit('resend-verification', req, res, email)) return;
+
+    const user = await db.users.findByEmail(email);
+    if (user && !user.emailVerified) {
+      const { rawToken, tokenHash, expiresIso } = createSingleUseToken(VERIFICATION_TOKEN_TTL_MS);
+      await db.users.update(user.id, {
+        verificationTokenHash: tokenHash,
+        verificationExpires: expiresIso,
+      });
+      const verifyLink = `${resolveAppUrl(getRequestOrigin(req))}/?verify=${encodeURIComponent(rawToken)}`;
+      try {
+        await sendVerificationEmail(user.email, verifyLink);
+      } catch (mailErr) {
+        console.error('Resend verification email error:', mailErr);
+      }
+    }
+
+    res.json({
+      ok: true,
+      message: 'If an unverified account exists for that email, a verification link has been sent.',
+    });
+  } catch (err) {
+    console.error('Resend verification error:', err);
+    res.status(500).json({ error: 'Unable to process verification request.' });
+  }
+});
+
+/**
+ * POST /api/auth/forgot-password — Public route, rate-limited (5 req / 15 min per IP & email).
+ * Receives `{ email }`, generates a single-use 1-hour password reset token if the user exists,
+ * sends the reset email, and always responds with a generic confirmation message.
+ *
+ * @param req - Express request carrying `{ email }` in `req.body`.
+ * @param res - Express response returning generic confirmation or HTTP 400/429.
+ * @returns Promise resolving after response is sent.
+ */
+apiRouter.post('/auth/forgot-password', async (req, res: Response) => {
+  try {
+    const email = sanitizeString(req.body?.email, 160).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    if (!checkAuthRateLimit('forgot-password', req, res, email)) return;
+
+    const user = await db.users.findByEmail(email);
+    if (user) {
+      const { rawToken, tokenHash, expiresIso } = createSingleUseToken(RESET_TOKEN_TTL_MS);
+      await db.users.update(user.id, {
+        resetTokenHash: tokenHash,
+        resetExpires: expiresIso,
+      });
+      const resetLink = `${resolveAppUrl(getRequestOrigin(req))}/?reset=${encodeURIComponent(rawToken)}`;
+      try {
+        await sendPasswordResetEmail(user.email, resetLink);
+      } catch (mailErr) {
+        console.error('Password reset email error:', mailErr);
+      }
+    }
+
+    res.json({
+      ok: true,
+      message: 'If that email exists, a reset link has been sent.',
+    });
+  } catch (err) {
+    console.error('Forgot password error:', err);
+    res.status(500).json({ error: 'Unable to process password reset request.' });
+  }
+});
+
+/**
+ * POST /api/auth/reset-password — Public route (no auth required).
+ * Receives `{ token, newPassword }`, validates the SHA-256 token hash, 1-hour expiry, and
+ * 8-character password minimum, updates the bcrypt hash (cost 12), and clears the reset token.
+ *
+ * @param req - Express request carrying `{ token, newPassword }` in `req.body`.
+ * @param res - Express response confirming reset or returning HTTP 400/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
+apiRouter.post('/auth/reset-password', async (req, res: Response) => {
+  try {
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!token) {
+      res.status(400).json({ error: 'Password reset token is required.' });
+      return;
+    }
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+      return;
+    }
+
+    const user = await db.users.findByResetTokenHash(hashAuthToken(token));
+    if (!user) {
+      res.status(400).json({ error: 'Password reset link is invalid or has already been used.' });
+      return;
+    }
+
+    const expiresMs = user.resetExpires ? new Date(user.resetExpires).getTime() : 0;
+    if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+      await db.users.update(user.id, { resetTokenHash: null, resetExpires: null });
+      res.status(400).json({ error: 'Password reset link has expired. Please request a new one.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    await db.users.update(user.id, {
+      passwordHash,
+      resetTokenHash: null,
+      resetExpires: null,
+    });
+
+    res.json({ ok: true, message: 'Your password has been reset. You can now sign in.' });
+  } catch (err) {
+    console.error('Reset password error:', err);
+    res.status(500).json({ error: 'Unable to reset password. Please try again.' });
+  }
+});
+
+/**
+ * POST /api/auth/login — Public route, rate-limited (5 req / 15 min per IP & email).
+ * Receives `{ email, password }`, verifies the bcrypt password hash, rejects unverified accounts
+ * with HTTP 403 (`code: 'EMAIL_NOT_VERIFIED'`), and responds with `{ token, user }` on success.
+ *
+ * @param req - Express request carrying email and password in `req.body`.
+ * @param res - Express response returning session JWT and safe user fields.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/auth/login', async (req, res: Response) => {
   try {
     const email = sanitizeString(req.body?.email, 160).toLowerCase();
@@ -188,6 +605,8 @@ apiRouter.post('/auth/login', async (req, res: Response) => {
       return;
     }
 
+    if (!checkAuthRateLimit('login', req, res, email)) return;
+
     const user = await db.users.findByEmail(email);
     if (!user) {
       res.status(401).json({ error: 'Invalid email or password.' });
@@ -197,6 +616,14 @@ apiRouter.post('/auth/login', async (req, res: Response) => {
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) {
       res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    if (!user.emailVerified) {
+      res.status(403).json({
+        error: 'Please verify your email address before signing in.',
+        code: 'EMAIL_NOT_VERIFIED',
+      });
       return;
     }
 
@@ -211,6 +638,14 @@ apiRouter.post('/auth/login', async (req, res: Response) => {
   }
 });
 
+/**
+ * GET /api/auth/me — Protected route (`requireAuth`, valid Bearer JWT required).
+ * Receives no body and responds with `{ user }` containing the signed-in user's profile fields.
+ *
+ * @param req - Authenticated Express request with `req.user.userId`.
+ * @param res - Express response returning `{ user }` or HTTP 404/500.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.get('/auth/me', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const user = await db.users.findById(req.user!.userId);
@@ -232,6 +667,15 @@ apiRouter.get('/auth/me', requireAuth, async (req: AuthenticatedRequest, res: Re
   }
 });
 
+/**
+ * PUT /api/auth/profile — Protected route (`requireAuth`).
+ * Receives `{ name?, currency? }` (currency restricted to USD/EUR/GBP/INR/CAD/AUD)
+ * and responds with updated `{ user }`.
+ *
+ * @param req - Authenticated request with profile updates in `req.body`.
+ * @param res - Express response returning updated user data or 404/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.put('/auth/profile', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const name = sanitizeString(req.body?.name, 100);
@@ -255,6 +699,15 @@ apiRouter.put('/auth/profile', requireAuth, async (req: AuthenticatedRequest, re
   }
 });
 
+/**
+ * PUT /api/auth/password — Protected route (`requireAuth`).
+ * Receives `{ currentPassword, newPassword }` (min 8 chars), checks current password hash,
+ * stores the new bcrypt hash, and responds with `{ ok: true, message }`.
+ *
+ * @param req - Authenticated request with current and new passwords in `req.body`.
+ * @param res - Express response confirming update or returning 400/401/404 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.put('/auth/password', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
@@ -288,6 +741,15 @@ apiRouter.put('/auth/password', requireAuth, async (req: AuthenticatedRequest, r
 // ==========================================
 // Family Groups (Protected & Owned)
 // ==========================================
+/**
+ * GET /api/families — Protected route (`requireAuth`).
+ * Lists all family groups owned by the signed-in user (creating a default group if none exist)
+ * and responds with `{ families }`.
+ *
+ * @param req - Authenticated request with `req.user.userId`.
+ * @param res - Express response returning `{ families }`.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.get('/families', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     let families = await db.families.listByUser(req.user!.userId);
@@ -302,6 +764,15 @@ apiRouter.get('/families', requireAuth, async (req: AuthenticatedRequest, res: R
   }
 });
 
+/**
+ * POST /api/families — Protected route (`requireAuth`).
+ * Receives `{ name }` (min 2 chars), creates a new family group owned by the user,
+ * and responds with HTTP 201 `{ family }`.
+ *
+ * @param req - Authenticated request with family group `name` in `req.body`.
+ * @param res - Express response returning the created family record.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/families', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const name = sanitizeString(req.body?.name, 100);
@@ -316,6 +787,15 @@ apiRouter.post('/families', requireAuth, async (req: AuthenticatedRequest, res: 
   }
 });
 
+/**
+ * PUT /api/families/:id — Protected route (`requireAuth`, ownership checked).
+ * Receives route param `id` and `{ name }` in body, updates the owned family group name,
+ * and responds with `{ family }`.
+ *
+ * @param req - Authenticated request with `:id` param and new `name`.
+ * @param res - Express response returning `{ family }` or 400/404 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.put('/families/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const name = sanitizeString(req.body?.name, 100);
@@ -334,6 +814,15 @@ apiRouter.put('/families/:id', requireAuth, async (req: AuthenticatedRequest, re
   }
 });
 
+/**
+ * DELETE /api/families/:id — Protected route (`requireAuth`, ownership checked).
+ * Deletes the specified family group (as long as the user keeps at least 1 group)
+ * and responds with `{ ok: true }`.
+ *
+ * @param req - Authenticated request with `:id` route parameter.
+ * @param res - Express response confirming deletion or returning 400/404 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.delete('/families/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const families = await db.families.listByUser(req.user!.userId);
@@ -355,6 +844,15 @@ apiRouter.delete('/families/:id', requireAuth, async (req: AuthenticatedRequest,
 // ==========================================
 // Family Members (Protected & Owned)
 // ==========================================
+/**
+ * GET /api/family-members — Protected route (`requireAuth`).
+ * Receives optional `?familyId=` query filter and responds with `{ members }` belonging
+ * to the authenticated user.
+ *
+ * @param req - Authenticated request with optional `familyId` query parameter.
+ * @param res - Express response returning `{ members }`.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.get('/family-members', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const familyId = typeof req.query.familyId === 'string' ? sanitizeString(req.query.familyId, 40) : undefined;
@@ -365,6 +863,15 @@ apiRouter.get('/family-members', requireAuth, async (req: AuthenticatedRequest, 
   }
 });
 
+/**
+ * POST /api/family-members — Protected route (`requireAuth`, family ownership checked).
+ * Receives `{ familyId, name, age?, allergies?, dietaryRestrictions?, foodsToAvoid?, nutritionalPreferences? }`,
+ * creates a dietary profile in the owned family, and responds with HTTP 201 `{ member }`.
+ *
+ * @param req - Authenticated request containing new member fields in `req.body`.
+ * @param res - Express response returning `{ member }` or 400/403 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/family-members', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const familyId = sanitizeString(req.body?.familyId, 40);
@@ -403,6 +910,14 @@ apiRouter.post('/family-members', requireAuth, async (req: AuthenticatedRequest,
   }
 });
 
+/**
+ * PUT /api/family-members/:id — Protected route (`requireAuth`, ownership checked).
+ * Receives `:id` param and updated member fields in `req.body`, and responds with `{ member }`.
+ *
+ * @param req - Authenticated request with member `:id` and updated dietary fields.
+ * @param res - Express response returning updated `{ member }` or 400/404 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.put('/family-members/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const name = sanitizeString(req.body?.name, 80);
@@ -433,6 +948,14 @@ apiRouter.put('/family-members/:id', requireAuth, async (req: AuthenticatedReque
   }
 });
 
+/**
+ * DELETE /api/family-members/:id — Protected route (`requireAuth`, ownership checked).
+ * Deletes an owned family member profile by `:id` and responds with `{ ok: true }`.
+ *
+ * @param req - Authenticated request with member `:id` parameter.
+ * @param res - Express response confirming deletion or returning 404/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.delete('/family-members/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const deleted = await db.familyMembers.deleteOwned(req.params.id, req.user!.userId);
@@ -449,6 +972,14 @@ apiRouter.delete('/family-members/:id', requireAuth, async (req: AuthenticatedRe
 // ==========================================
 // Open Food Facts Product Lookups (Protected)
 // ==========================================
+/**
+ * GET /api/products/barcode/:barcode — Protected route (`requireAuth`).
+ * Looks up a packaged food barcode on Open Food Facts and responds with `{ found, product, error? }`.
+ *
+ * @param req - Authenticated request with `:barcode` route parameter.
+ * @param res - Express response returning normalized product lookup result.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.get('/products/barcode/:barcode', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const barcode = sanitizeString(req.params.barcode, 24);
@@ -459,6 +990,15 @@ apiRouter.get('/products/barcode/:barcode', requireAuth, async (req: Authenticat
   }
 });
 
+/**
+ * GET /api/products/search — Protected route (`requireAuth`).
+ * Receives `?q=` search text (>= 2 chars), queries Open Food Facts, and responds with
+ * `{ products, queryUsed, error? }`.
+ *
+ * @param req - Authenticated request with `q` query string.
+ * @param res - Express response returning up to 12 normalized products.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.get('/products/search', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const q = sanitizeString(req.query.q, 80);
@@ -473,6 +1013,15 @@ apiRouter.get('/products/search', requireAuth, async (req: AuthenticatedRequest,
   }
 });
 
+/**
+ * GET /api/products/ifct-search — Protected route (`requireAuth`).
+ * Receives `?q=` query text (>= 2 chars), fuzzy-searches IFCT 2017 and Indian dishes datasets,
+ * and responds with `{ results, queryUsed }`.
+ *
+ * @param req - Authenticated request with `q` query string.
+ * @param res - Express response returning matched IFCT/dish items with match scores.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.get('/products/ifct-search', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const q = sanitizeString(req.query.q, 80);
@@ -491,6 +1040,16 @@ apiRouter.get('/products/ifct-search', requireAuth, async (req: AuthenticatedReq
 // ==========================================
 // Gemini Vision OCR Extraction Route
 // ==========================================
+/**
+ * POST /api/ocr/extract — Protected route (`requireAuth`).
+ * Receives `{ imageBase64, mimeType }` (JPEG/PNG/WebP up to ~1.5 MB decoded), sends the
+ * label photo to Gemini Vision with a strict anti-hallucination prompt and 25s timeout,
+ * and responds with sanitized `{ extraction }` (nutrients per 100g/ml, unreadable parts, confidence).
+ *
+ * @param req - Authenticated request carrying base64-encoded label photo and MIME type.
+ * @param res - Express response returning `{ extraction }` or 400/500/503 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/ocr/extract', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const rawMime = req.body?.mimeType;
@@ -510,6 +1069,7 @@ apiRouter.post('/ocr/extract', requireAuth, async (req: AuthenticatedRequest, re
     // Strip data URL prefix if sent
     const base64Data = rawBase64.replace(/^data:[a-zA-Z0-9/+-]+;base64,/, '').trim();
     // Validate decoded size <= ~1.5 MB (1.5 * 1024 * 1024 = 1,572,864 bytes)
+    // Estimate decoded binary byte count from base64 length (~3/4 ratio) to cap uploads near 1.5 MB
     const approxDecodedBytes = (base64Data.length * 3) / 4;
     if (approxDecodedBytes > 1.6 * 1024 * 1024) {
       res.status(400).json({ error: 'Image size exceeds the 1.5 MB limit. Please resize before uploading.' });
@@ -568,6 +1128,13 @@ apiRouter.post('/ocr/extract', requireAuth, async (req: AuthenticatedRequest, re
       return;
     }
 
+    /**
+     * Parses a numeric nutrient field from Gemini Vision JSON, stripping units/text if string
+     * and rejecting negative or non-finite values.
+     *
+     * @param v - Raw parsed JSON field value.
+     * @returns Non-negative number rounded to 2 decimal places, or `null` when unreadable/absent.
+     */
     // Coerce and sanitize parsed structure
     const parseNum = (v: unknown): number | null => {
       if (v === null || v === undefined || v === '') return null;
@@ -580,6 +1147,13 @@ apiRouter.post('/ocr/extract', requireAuth, async (req: AuthenticatedRequest, re
       return Number.isFinite(num) && num >= 0 ? Math.round(num * 100) / 100 : null;
     };
 
+    /**
+     * Trims and truncates an optional string field from Gemini Vision JSON.
+     *
+     * @param v - Raw JSON field value.
+     * @param maxLen - Maximum character limit (defaults to 3000).
+     * @returns Trimmed string or `null` if empty/non-string.
+     */
     const parseStr = (v: unknown, maxLen = 3000): string | null => {
       if (typeof v !== 'string' || !v.trim()) return null;
       return v.trim().slice(0, maxLen);
@@ -639,6 +1213,15 @@ apiRouter.post('/ocr/extract', requireAuth, async (req: AuthenticatedRequest, re
 // ==========================================
 // Central Food Intelligence Agent Routes
 // ==========================================
+/**
+ * POST /api/agent/analyze — Protected route (`requireAuth`).
+ * Receives `{ taskType, barcode?, product?, familyMemberId?, requestAlternatives?, rawEntryText? }`,
+ * verifies family member ownership, runs `runFoodIntelligenceAgent`, and responds with `{ report }`.
+ *
+ * @param req - Authenticated request specifying analysis mode and target item/member.
+ * @param res - Express response returning `{ report }` or 400/403/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/agent/analyze', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const taskType = req.body?.taskType;
@@ -729,6 +1312,15 @@ apiRouter.post('/agent/analyze', requireAuth, async (req: AuthenticatedRequest, 
   }
 });
 
+/**
+ * POST /api/agent/alternatives — Protected route (`requireAuth`).
+ * Receives `{ product, familyMemberId?, query? }`, searches Open Food Facts for candidate
+ * swaps, filters out member conflicts and non-healthier options, and responds with `{ alternatives, error }`.
+ *
+ * @param req - Authenticated request with base product and optional search/member filters.
+ * @param res - Express response returning `{ alternatives, error }` or 400/403/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/agent/alternatives', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     if (!req.body?.product || typeof req.body.product !== 'object') {
@@ -771,11 +1363,22 @@ apiRouter.post('/agent/alternatives', requireAuth, async (req: AuthenticatedRequ
     );
 
     res.json({ alternatives, error: searchRes.error || null });
-  } catch {
-    res.status(500).json({ error: 'Unable to retrieve alternative recommendations.' });
+  } catch (err) {
+    console.error('Error fetching alternatives:', err);
+    const msg = err instanceof Error ? err.message : 'Unable to retrieve alternative recommendations.';
+    res.status(500).json({ error: msg });
   }
 });
 
+/**
+ * POST /api/agent/compare — Protected route (`requireAuth`).
+ * Receives `{ products, familyMemberId? }` (2 to 4 products), validates ownership of the
+ * optional member, executes `runFoodComparisonAgent`, and responds with `{ comparison }`.
+ *
+ * @param req - Authenticated request containing 2–4 products to compare side by side.
+ * @param res - Express response returning `{ comparison }` or 400/403/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/agent/compare', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const rawProducts = req.body?.products;
@@ -819,6 +1422,14 @@ apiRouter.post('/agent/compare', requireAuth, async (req: AuthenticatedRequest, 
 // ==========================================
 // Purchase History (Protected & Owned)
 // ==========================================
+/**
+ * GET /api/purchases — Protected route (`requireAuth`).
+ * Receives optional `?familyId=` query filter and responds with `{ purchases }` for the user.
+ *
+ * @param req - Authenticated request with optional `familyId` filter.
+ * @param res - Express response returning `{ purchases }`.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.get('/purchases', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const familyId = typeof req.query.familyId === 'string' ? sanitizeString(req.query.familyId, 40) : undefined;
@@ -829,6 +1440,15 @@ apiRouter.get('/purchases', requireAuth, async (req: AuthenticatedRequest, res: 
   }
 });
 
+/**
+ * POST /api/purchases — Protected route (`requireAuth`, family ownership checked).
+ * Receives purchase fields (`familyId`, `productName`, `quantity`, `unitPrice`, optional member/date),
+ * computes `totalPrice`, stores the record, and responds with HTTP 201 `{ purchase }`.
+ *
+ * @param req - Authenticated request with purchase details in `req.body`.
+ * @param res - Express response returning `{ purchase }` or 400/403/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/purchases', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const familyId = sanitizeString(req.body?.familyId, 40);
@@ -904,6 +1524,14 @@ apiRouter.post('/purchases', requireAuth, async (req: AuthenticatedRequest, res:
   }
 });
 
+/**
+ * DELETE /api/purchases/:id — Protected route (`requireAuth`, ownership checked).
+ * Deletes a saved purchase record by `:id` and responds with `{ ok: true }`.
+ *
+ * @param req - Authenticated request with purchase `:id` route parameter.
+ * @param res - Express response confirming deletion or returning 404/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.delete('/purchases/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const deleted = await db.purchases.deleteOwned(req.params.id, req.user!.userId);
@@ -920,6 +1548,15 @@ apiRouter.delete('/purchases/:id', requireAuth, async (req: AuthenticatedRequest
 // ==========================================
 // Monthly Budget Tracking (Protected & Owned)
 // ==========================================
+/**
+ * GET /api/budgets/summary — Protected route (`requireAuth`, family ownership checked).
+ * Receives `?familyId=` and optional `?month=YYYY-MM`, aggregates monthly spend, remaining
+ * balance, category totals, and a 6-month trend, and responds with the summary JSON.
+ *
+ * @param req - Authenticated request with `familyId` and optional `month` query parameters.
+ * @param res - Express response returning budget KPIs, category breakdown, and trend array.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.get('/budgets/summary', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const familyId = sanitizeString(req.query.familyId, 40);
@@ -994,6 +1631,15 @@ apiRouter.get('/budgets/summary', requireAuth, async (req: AuthenticatedRequest,
   }
 });
 
+/**
+ * POST /api/budgets — Protected route (`requireAuth`, family ownership checked).
+ * Receives `{ familyId, month, budgetLimit, currency? }` (`month` in `YYYY-MM` format),
+ * creates or updates the monthly spending limit, and responds with `{ budget }`.
+ *
+ * @param req - Authenticated request carrying monthly budget limit settings.
+ * @param res - Express response returning `{ budget }` or 400/403/500 errors.
+ * @returns Promise resolving after response is sent.
+ */
 apiRouter.post('/budgets', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const familyId = sanitizeString(req.body?.familyId, 40);

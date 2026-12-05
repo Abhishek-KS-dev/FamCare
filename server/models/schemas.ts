@@ -1,3 +1,7 @@
+/**
+ * Mongoose database schemas and models for MongoDB persistence (users, families,
+ * family members, purchase history, and monthly budgets), used by `server/db/store.ts`.
+ */
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
 
 export interface IUserDoc extends Document {
@@ -5,6 +9,11 @@ export interface IUserDoc extends Document {
   email: string;
   passwordHash: string;
   currency: string;
+  emailVerified?: boolean;
+  verificationTokenHash?: string | null;
+  verificationExpires?: Date | null;
+  resetTokenHash?: string | null;
+  resetExpires?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -15,6 +24,11 @@ const UserSchema = new Schema<IUserDoc>(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
     passwordHash: { type: String, required: true },
     currency: { type: String, default: 'USD', maxlength: 10 },
+    emailVerified: { type: Boolean, default: false },
+    verificationTokenHash: { type: String, default: null, index: true },
+    verificationExpires: { type: Date, default: null },
+    resetTokenHash: { type: String, default: null, index: true },
+    resetExpires: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -156,6 +170,13 @@ export interface ManualAnalysisRequestPayload {
   rawEntryText?: string | null;
 }
 
+/**
+ * Checks whether an incoming manual analysis request body has a valid product object
+ * and extracts any optional raw natural-language entry text.
+ *
+ * @param data - Unknown request body received from the client.
+ * @returns Object with `valid` boolean and sanitized `rawEntryText` if present.
+ */
 export function validateManualAnalysisPayload(data: unknown): { valid: boolean; rawEntryText?: string | null } {
   if (!data || typeof data !== 'object') return { valid: false };
   const d = data as Record<string, unknown>;

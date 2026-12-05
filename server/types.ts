@@ -1,3 +1,7 @@
+/**
+ * Shared TypeScript data structures (interfaces and union types) used across the
+ * server routes, services, database layer, and frontend API client.
+ */
 export type ProductSource = 'open_food_facts' | 'ocr_verified' | 'manual_entry' | 'ifct_2017' | 'prepared_dish_db';
 
 export interface ProductNutriments {
@@ -104,6 +108,7 @@ export interface AlternativeSearchResult {
   queryUsed: string;
   candidatesEvaluated: number;
   excludedDueToConflict: number;
+  excludedNotHealthier: number;
   flaggedIncompleteIngredients: number;
   recommendations: AlternativeRecommendation[];
   safetyDisclaimer: string;
@@ -164,6 +169,11 @@ export interface UserRecord {
   email: string;
   passwordHash: string;
   currency: string;
+  emailVerified: boolean;
+  verificationTokenHash: string | null;
+  verificationExpires: string | null;
+  resetTokenHash: string | null;
+  resetExpires: string | null;
   createdAt: string;
   updatedAt: string;
 }
