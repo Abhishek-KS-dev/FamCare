@@ -174,6 +174,7 @@ export interface UserRecord {
   verificationExpires: string | null;
   resetTokenHash: string | null;
   resetExpires: string | null;
+  tokenVersion: number;
   createdAt: string;
   updatedAt: string;
 }

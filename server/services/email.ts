@@ -23,19 +23,22 @@ function escapeHtml(value: string): string {
 
 /**
  * Resolves the public application base URL used to build email verification and reset links.
- * Reads `APP_URL` (ignoring placeholder `'MY_APP_URL'`), falling back to `fallbackOrigin` or
- * `'http://localhost:3000'` for local development.
+ * Reads `APP_URL` (ignoring placeholder `'MY_APP_URL'`). In production (`NODE_ENV === 'production'`
+ * or `VERCEL === '1'`), throws a clear error if `APP_URL` is missing; in development only,
+ * allows `'http://localhost:3000'` instead of trusting request `Host` / `X-Forwarded-Proto` headers.
  *
- * @param fallbackOrigin - Optional request-derived origin URL (`protocol://host`).
  * @returns Base URL without a trailing slash.
  */
-export function resolveAppUrl(fallbackOrigin?: string): string {
+export function resolveAppUrl(): string {
   const configured = process.env.APP_URL?.trim();
   if (configured && configured !== 'MY_APP_URL') {
     return configured.replace(/\/+$/, '');
   }
-  if (fallbackOrigin && fallbackOrigin.trim()) {
-    return fallbackOrigin.trim().replace(/\/+$/, '');
+  const isProduction = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  if (isProduction) {
+    throw new Error(
+      'APP_URL environment variable is required in production to generate verification and password reset links.'
+    );
   }
   return 'http://localhost:3000';
 }

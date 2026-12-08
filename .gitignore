@@ -9,3 +9,5 @@ coverage/
 .env*
 !.env.example
 .nutritrack-local-db.json
+.vscode/
+*.zip

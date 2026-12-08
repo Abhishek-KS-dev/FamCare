@@ -2,6 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { getJwtSecret } from './server/middleware/auth.ts';
+import { resolveAppUrl } from './server/services/email.ts';
 import { initializeDatabase } from './server/db/store.ts';
 import { apiRouter } from './server/routes/api.ts';
 
@@ -9,6 +11,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
+  // Validate JWT_SECRET and production APP_URL upfront before opening the HTTP port.
+  getJwtSecret();
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL === '1') {
+    resolveAppUrl();
+  }
+
   const app = express();
   const PORT = 3000;
 

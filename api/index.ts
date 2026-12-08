@@ -6,7 +6,9 @@
 import express from 'express';
 import type { Request, Response } from 'express';
 import { initializeDatabase, getStorageStatus } from '../server/db/store.ts';
+import { getJwtSecret } from '../server/middleware/auth.ts';
 import { apiRouter } from '../server/routes/api.ts';
+import { resolveAppUrl } from '../server/services/email.ts';
 
 const app = express();
 
@@ -41,7 +43,14 @@ let initializationPromise: Promise<void> | null = null;
  */
 async function initialize() {
 if (!initializationPromise) {
-initializationPromise = initializeDatabase().then((status) => {
+initializationPromise = Promise.resolve().then(() => {
+  // Refuse serverless startup in production unless JWT_SECRET and APP_URL are configured.
+  getJwtSecret();
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL === '1') {
+    resolveAppUrl();
+  }
+  return initializeDatabase();
+}).then((status) => {
 console.log(`[FamCare] Database: ${status.mode} — ${status.notice}`);
 
   // Serverless environments do not have a persistent local filesystem, so require MongoDB.

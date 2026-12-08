@@ -151,6 +151,7 @@ function mapUserDoc(doc: {
   verificationExpires?: Date | string | null;
   resetTokenHash?: string | null;
   resetExpires?: Date | string | null;
+  tokenVersion?: number;
   createdAt: Date | string;
   updatedAt: Date | string;
 }): UserRecord {
@@ -171,6 +172,7 @@ function mapUserDoc(doc: {
     verificationExpires: toIsoOrNull(doc.verificationExpires),
     resetTokenHash: doc.resetTokenHash ?? null,
     resetExpires: toIsoOrNull(doc.resetExpires),
+    tokenVersion: typeof doc.tokenVersion === 'number' && Number.isFinite(doc.tokenVersion) ? doc.tokenVersion : 0,
     createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : String(doc.createdAt),
     updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : String(doc.updatedAt),
   };
@@ -277,6 +279,7 @@ export const db = {
           verificationExpires: input.verificationExpires ? new Date(input.verificationExpires) : null,
           resetTokenHash: null,
           resetExpires: null,
+          tokenVersion: 0,
         });
         return mapUserDoc(doc.toObject());
       }
@@ -293,6 +296,7 @@ export const db = {
         verificationExpires: input.verificationExpires ?? null,
         resetTokenHash: null,
         resetExpires: null,
+        tokenVersion: 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -321,6 +325,7 @@ export const db = {
           | 'verificationExpires'
           | 'resetTokenHash'
           | 'resetExpires'
+          | 'tokenVersion'
         >
       >
     ): Promise<UserRecord | null> {

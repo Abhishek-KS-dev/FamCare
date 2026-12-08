@@ -6,6 +6,7 @@
 import { Check, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, type FamilyMemberRecord, type FamilyRecord } from '../services/api.ts';
+import { ConfirmDialog } from './ConfirmDialog.tsx';
 
 interface FamilyProfilesSectionProps {
   families: FamilyRecord[];
@@ -103,6 +104,8 @@ export function FamilyProfilesSection({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingDeleteMember, setPendingDeleteMember] = useState<FamilyMemberRecord | null>(null);
+  const [deletingMember, setDeletingMember] = useState(false);
 
   /**
    * Clears the member creation/editing form back to empty defaults.
@@ -220,16 +223,20 @@ export function FamilyProfilesSection({
    */
   const handleDeleteMember = async (member: FamilyMemberRecord) => {
     setError(null);
+    setDeletingMember(true);
     try {
       await api.deleteMember(member.id);
       if (selectedMemberId === member.id) {
         onSelectMember(null);
       }
       if (editingId === member.id) resetForm();
+      setPendingDeleteMember(null);
       await onDataChanged();
       setNotice(`Removed ${member.name} from family profiles.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete member.');
+    } finally {
+      setDeletingMember(false);
     }
   };
 
@@ -395,7 +402,7 @@ export function FamilyProfilesSection({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleDeleteMember(m)}
+                          onClick={() => setPendingDeleteMember(m)}
                           aria-label={`Delete ${m.name}`}
                           className="p-1.5 text-[var(--color-surface-500)] hover:text-[var(--color-danger-700)] hover:bg-[var(--color-danger-50)] rounded-lg cursor-pointer"
                         >
@@ -634,6 +641,21 @@ export function FamilyProfilesSection({
           </button>
         </form>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteMember)}
+        title="Delete family member?"
+        description={
+          pendingDeleteMember
+            ? `Remove "${pendingDeleteMember.name}" and all of their saved allergies, dietary restrictions, and preferences?`
+            : ''
+        }
+        loading={deletingMember}
+        onCancel={() => setPendingDeleteMember(null)}
+        onConfirm={() => {
+          if (pendingDeleteMember) return handleDeleteMember(pendingDeleteMember);
+        }}
+      />
     </div>
   );
 }

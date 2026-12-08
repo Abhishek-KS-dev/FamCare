@@ -316,11 +316,10 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 role="tab"
                 aria-selected={view === 'login'}
                 onClick={() => switchView('login')}
-                className={`flex-1 py-2 px-4 text-sm font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
-                  view === 'login'
-                    ? 'bg-white text-[var(--color-primary-800)] shadow-xs'
-                    : 'text-[var(--color-surface-600)] hover:text-[var(--color-surface-900)]'
-                }`}
+                className={`flex-1 py-2 px-4 text-sm font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${view === 'login'
+                  ? 'bg-white text-[var(--color-primary-800)] shadow-xs'
+                  : 'text-[var(--color-surface-600)] hover:text-[var(--color-surface-900)]'
+                  }`}
               >
                 Sign In
               </button>
@@ -329,11 +328,10 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 role="tab"
                 aria-selected={view === 'register'}
                 onClick={() => switchView('register')}
-                className={`flex-1 py-2 px-4 text-sm font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
-                  view === 'register'
-                    ? 'bg-white text-[var(--color-primary-800)] shadow-xs'
-                    : 'text-[var(--color-surface-600)] hover:text-[var(--color-surface-900)]'
-                }`}
+                className={`flex-1 py-2 px-4 text-sm font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${view === 'register'
+                  ? 'bg-white text-[var(--color-primary-800)] shadow-xs'
+                  : 'text-[var(--color-surface-600)] hover:text-[var(--color-surface-900)]'
+                  }`}
               >
                 Create Account
               </button>

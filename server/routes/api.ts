@@ -93,31 +93,14 @@ function getClientIp(req: Request): string {
 }
 
 /**
- * Derives the current request origin (`protocol://host`) as a fallback when `APP_URL` is unset.
- *
- * @param req - Incoming Express request.
- * @returns Request origin URL or `undefined` if host header is unavailable.
- */
-function getRequestOrigin(req: Request): string | undefined {
-  const host = req.get('host');
-  if (!host) return undefined;
-  const protoHeader = req.headers['x-forwarded-proto'];
-  const proto =
-    typeof protoHeader === 'string' && protoHeader.trim()
-      ? protoHeader.split(',')[0].trim()
-      : req.protocol || 'http';
-  return `${proto}://${host}`;
-}
-
-/**
- * Records a request timestamp against one sliding-window rate-limit bucket and checks
- * whether the caller has exceeded `AUTH_RATE_LIMIT_MAX` requests within `AUTH_RATE_LIMIT_WINDOW_MS`.
+ * Inspects one sliding-window rate-limit bucket without recording a new timestamp,
+ * pruning expired entries and returning whether it is still below `AUTH_RATE_LIMIT_MAX`.
  *
  * @param key - Bucket identifier (`<route>:ip:<ip>` or `<route>:email:<email>`).
  * @param now - Current epoch timestamp in milliseconds.
  * @returns `{ allowed: true }` or `{ allowed: false, retryAfterSeconds }`.
  */
-function consumeRateLimitBucket(
+function peekRateLimitBucket(
   key: string,
   now: number
 ): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
@@ -143,38 +126,106 @@ function consumeRateLimitBucket(
     return { allowed: false, retryAfterSeconds };
   }
 
-  recent.push(now);
-  authRateLimitBuckets.set(key, recent);
+  if (recent.length > 0) {
+    authRateLimitBuckets.set(key, recent);
+  } else {
+    authRateLimitBuckets.delete(key);
+  }
   return { allowed: true };
 }
 
 /**
- * Enforces per-IP and per-email in-memory rate limits (5 requests per 15 minutes) on sensitive
- * authentication endpoints, sending HTTP `429` with `Retry-After` if exceeded.
+ * Builds the list of IP and optional email rate-limit bucket keys for an auth endpoint scope.
  *
  * @param scope - Endpoint scope identifier (`login`, `forgot-password`, `resend-verification`).
  * @param req - Incoming Express request.
- * @param res - Express response used when returning HTTP 429.
  * @param email - Optional normalized target email address.
- * @returns `true` if allowed to proceed, or `false` if blocked with a 429 response.
+ * @returns Array of bucket keys (`${scope}:ip:...` and optional `${scope}:email:...`).
  */
-function checkAuthRateLimit(scope: string, req: Request, res: Response, email?: string): boolean {
-  const now = Date.now();
+function getAuthRateLimitKeys(scope: string, req: Request, email?: string): string[] {
   const ip = getClientIp(req);
   const keys = [`${scope}:ip:${ip}`];
   if (email) {
     keys.push(`${scope}:email:${email}`);
   }
+  return keys;
+}
 
+/**
+ * Records the current timestamp into every rate-limit bucket for `scope` after checks pass
+ * (or after a failed attempt when tracking failures separately, such as `login`).
+ *
+ * @param scope - Endpoint scope identifier (`login`, `forgot-password`, `resend-verification`).
+ * @param req - Incoming Express request.
+ * @param email - Optional normalized target email address.
+ * @param now - Optional epoch timestamp in milliseconds (defaults to `Date.now()`).
+ * @returns Nothing.
+ */
+function recordAuthRateLimitHit(scope: string, req: Request, email?: string, now = Date.now()): void {
+  const cutoff = now - AUTH_RATE_LIMIT_WINDOW_MS;
+  for (const key of getAuthRateLimitKeys(scope, req, email)) {
+    const recent = (authRateLimitBuckets.get(key) || []).filter((ts) => ts > cutoff);
+    recent.push(now);
+    authRateLimitBuckets.set(key, recent);
+  }
+}
+
+/**
+ * Clears the email-specific rate-limit bucket for a scope (used after a successful login
+ * so valid authentication resets prior failed-attempt pressure on that email).
+ *
+ * @param scope - Endpoint scope identifier (e.g. `'login'`).
+ * @param email - Normalized target email address.
+ * @returns Nothing.
+ */
+function clearAuthRateLimitEmail(scope: string, email?: string): void {
+  if (!email) return;
+  authRateLimitBuckets.delete(`${scope}:email:${email}`);
+}
+
+/**
+ * Enforces two-phase per-IP and per-email in-memory rate limits (5 requests per 15 minutes):
+ * Phase 1 checks that every key is below `AUTH_RATE_LIMIT_MAX` without mutating any bucket;
+ * Phase 2 records the hit only if every key passes (and `options.record !== false`).
+ * Sends HTTP `429` with `Retry-After` if any bucket is full.
+ *
+ * @param scope - Endpoint scope identifier (`login`, `forgot-password`, `resend-verification`).
+ * @param req - Incoming Express request.
+ * @param res - Express response used when returning HTTP 429.
+ * @param email - Optional normalized target email address.
+ * @param options - Optional `{ record?: boolean }`; pass `{ record: false }` to check without recording immediately.
+ * @returns `true` if allowed to proceed, or `false` if blocked with a 429 response.
+ */
+function checkAuthRateLimit(
+  scope: string,
+  req: Request,
+  res: Response,
+  email?: string,
+  options?: { record?: boolean }
+): boolean {
+  const now = Date.now();
+  const keys = getAuthRateLimitKeys(scope, req, email);
+
+  // Phase 1: check every bucket first without recording so a block never charges any bucket.
+  let blockingRetryAfter = 0;
   for (const key of keys) {
-    const result = consumeRateLimitBucket(key, now);
-    if (!result.allowed) {
-      res.setHeader('Retry-After', String(result.retryAfterSeconds));
-      res.status(429).json({
-        error: 'Too many attempts. Please wait a few minutes and try again.',
-      });
-      return false;
+    const result = peekRateLimitBucket(key, now);
+    if (result.allowed === false && result.retryAfterSeconds > blockingRetryAfter) {
+      blockingRetryAfter = result.retryAfterSeconds;
     }
+  }
+
+  if (blockingRetryAfter > 0) {
+    res.setHeader('Retry-After', String(blockingRetryAfter));
+    res.status(429).json({
+      error: 'Too many attempts. Please wait a few minutes and try again.',
+    });
+    return false;
+  }
+
+  // Phase 2: record timestamp across all buckets only when allowed and immediate recording is enabled.
+  if (options?.record !== false) {
+    recordAuthRateLimitHit(scope, req, email, now);
   }
   return true;
 }
@@ -392,7 +443,7 @@ apiRouter.post('/auth/register', async (req, res: Response) => {
     });
     await db.families.create(user.id, familyName);
 
-    const verifyLink = `${resolveAppUrl(getRequestOrigin(req))}/?verify=${encodeURIComponent(rawToken)}`;
+    const verifyLink = `${resolveAppUrl()}/?verify=${encodeURIComponent(rawToken)}`;
     try {
       await sendVerificationEmail(user.email, verifyLink);
     } catch (mailErr) {
@@ -474,7 +525,7 @@ apiRouter.post('/auth/resend-verification', async (req, res: Response) => {
         verificationTokenHash: tokenHash,
         verificationExpires: expiresIso,
       });
-      const verifyLink = `${resolveAppUrl(getRequestOrigin(req))}/?verify=${encodeURIComponent(rawToken)}`;
+      const verifyLink = `${resolveAppUrl()}/?verify=${encodeURIComponent(rawToken)}`;
       try {
         await sendVerificationEmail(user.email, verifyLink);
       } catch (mailErr) {
@@ -518,7 +569,7 @@ apiRouter.post('/auth/forgot-password', async (req, res: Response) => {
         resetTokenHash: tokenHash,
         resetExpires: expiresIso,
       });
-      const resetLink = `${resolveAppUrl(getRequestOrigin(req))}/?reset=${encodeURIComponent(rawToken)}`;
+      const resetLink = `${resolveAppUrl()}/?reset=${encodeURIComponent(rawToken)}`;
       try {
         await sendPasswordResetEmail(user.email, resetLink);
       } catch (mailErr) {
@@ -577,6 +628,7 @@ apiRouter.post('/auth/reset-password', async (req, res: Response) => {
       passwordHash,
       resetTokenHash: null,
       resetExpires: null,
+      tokenVersion: (user.tokenVersion ?? 0) + 1,
     });
 
     res.json({ ok: true, message: 'Your password has been reset. You can now sign in.' });
@@ -605,19 +657,24 @@ apiRouter.post('/auth/login', async (req, res: Response) => {
       return;
     }
 
-    if (!checkAuthRateLimit('login', req, res, email)) return;
+    if (!checkAuthRateLimit('login', req, res, email, { record: false })) return;
 
     const user = await db.users.findByEmail(email);
     if (!user) {
+      recordAuthRateLimitHit('login', req, email);
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
 
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) {
+      recordAuthRateLimitHit('login', req, email);
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
+
+    // Valid credentials: reset the email bucket so successful logins never accumulate failure strikes.
+    clearAuthRateLimitEmail('login', email);
 
     if (!user.emailVerified) {
       res.status(403).json({
@@ -627,7 +684,7 @@ apiRouter.post('/auth/login', async (req, res: Response) => {
       return;
     }
 
-    const token = signToken({ userId: user.id, email: user.email });
+    const token = signToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
     res.json({
       token,
       user: { id: user.id, name: user.name, email: user.email, currency: user.currency },
@@ -731,7 +788,10 @@ apiRouter.put('/auth/password', requireAuth, async (req: AuthenticatedRequest, r
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
-    await db.users.update(user.id, { passwordHash });
+    await db.users.update(user.id, {
+      passwordHash,
+      tokenVersion: (user.tokenVersion ?? 0) + 1,
+    });
     res.json({ ok: true, message: 'Password updated successfully.' });
   } catch {
     res.status(500).json({ error: 'Failed to update password.' });

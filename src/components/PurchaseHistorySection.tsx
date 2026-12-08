@@ -7,6 +7,7 @@ import { Plus, Search, ShoppingBag, Trash2 } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { api, type FamilyMemberRecord, type PurchaseRecord } from '../services/api.ts';
 import { formatCurrency, formatDateShort, formatSourceLabel } from '../utils/format.ts';
+import { ConfirmDialog } from './ConfirmDialog.tsx';
 
 interface PurchaseHistorySectionProps {
   activeFamilyId: string;
@@ -45,6 +46,8 @@ export function PurchaseHistorySection({
   const [purchasedAt, setPurchasedAt] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingDeletePurchase, setPendingDeletePurchase] = useState<PurchaseRecord | null>(null);
+  const [deletingPurchase, setDeletingPurchase] = useState(false);
 
   // Filter purchases by selected family member scope and case-insensitive search query.
   const filtered = useMemo(() => {
@@ -120,11 +123,15 @@ export function PurchaseHistorySection({
    * @returns Promise that resolves after deletion and reload complete.
    */
   const handleDelete = async (id: string) => {
+    setDeletingPurchase(true);
     try {
       await api.deletePurchase(id);
+      setPendingDeletePurchase(null);
       await onDataChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete purchase record.');
+    } finally {
+      setDeletingPurchase(false);
     }
   };
 
@@ -372,7 +379,7 @@ export function PurchaseHistorySection({
                     <td className="py-3.5 px-4 text-right">
                       <button
                         type="button"
-                        onClick={() => void handleDelete(p.id)}
+                        onClick={() => setPendingDeletePurchase(p)}
                         aria-label={`Delete purchase ${p.productName}`}
                         className="p-1.5 text-[var(--color-surface-500)] hover:text-[var(--color-danger-700)] hover:bg-[var(--color-danger-50)] rounded-lg cursor-pointer"
                       >
@@ -386,6 +393,21 @@ export function PurchaseHistorySection({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeletePurchase)}
+        title="Delete purchase record?"
+        description={
+          pendingDeletePurchase
+            ? `Delete "${pendingDeletePurchase.productName}" (${formatCurrency(pendingDeletePurchase.totalPrice, currency)}) from your purchase ledger?`
+            : ''
+        }
+        loading={deletingPurchase}
+        onCancel={() => setPendingDeletePurchase(null)}
+        onConfirm={() => {
+          if (pendingDeletePurchase) return handleDelete(pendingDeletePurchase.id);
+        }}
+      />
     </div>
   );
 }

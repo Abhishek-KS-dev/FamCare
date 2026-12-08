@@ -28,19 +28,9 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
-import { AlternativesSection } from './components/AlternativesSection.tsx';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { AuthScreen } from './components/AuthScreen.tsx';
-import { BarcodeScannerSection } from './components/BarcodeScannerSection.tsx';
-import { BudgetManagementSection } from './components/BudgetManagementSection.tsx';
-import { ComparisonSection } from './components/ComparisonSection.tsx';
-import { FamilyProfilesSection } from './components/FamilyProfilesSection.tsx';
-import { FoodAnalysisSection } from './components/FoodAnalysisSection.tsx';
-import { ManualEntrySection } from './components/ManualEntrySection.tsx';
-import { OcrScannerSection } from './components/OcrScannerSection.tsx';
-import { OverviewSection, type NavSection } from './components/OverviewSection.tsx';
-import { PurchaseHistorySection } from './components/PurchaseHistorySection.tsx';
-import { SettingsSection } from './components/SettingsSection.tsx';
+import type { NavSection } from './components/OverviewSection.tsx';
 import {
   api,
   setAuthToken,
@@ -55,6 +45,61 @@ import {
   type PurchaseRecord,
 } from './services/api.ts';
 import { currentMonthKey } from './utils/format.ts';
+
+// Lazy-load heavy dashboard sections so scanners, OCR, and charts split into async chunks.
+const OverviewSection = lazy(() =>
+  import('./components/OverviewSection.tsx').then((m) => ({ default: m.OverviewSection }))
+);
+const BarcodeScannerSection = lazy(() =>
+  import('./components/BarcodeScannerSection.tsx').then((m) => ({ default: m.BarcodeScannerSection }))
+);
+const OcrScannerSection = lazy(() =>
+  import('./components/OcrScannerSection.tsx').then((m) => ({ default: m.OcrScannerSection }))
+);
+const ManualEntrySection = lazy(() =>
+  import('./components/ManualEntrySection.tsx').then((m) => ({ default: m.ManualEntrySection }))
+);
+const FoodAnalysisSection = lazy(() =>
+  import('./components/FoodAnalysisSection.tsx').then((m) => ({ default: m.FoodAnalysisSection }))
+);
+const AlternativesSection = lazy(() =>
+  import('./components/AlternativesSection.tsx').then((m) => ({ default: m.AlternativesSection }))
+);
+const ComparisonSection = lazy(() =>
+  import('./components/ComparisonSection.tsx').then((m) => ({ default: m.ComparisonSection }))
+);
+const PurchaseHistorySection = lazy(() =>
+  import('./components/PurchaseHistorySection.tsx').then((m) => ({ default: m.PurchaseHistorySection }))
+);
+const BudgetManagementSection = lazy(() =>
+  import('./components/BudgetManagementSection.tsx').then((m) => ({ default: m.BudgetManagementSection }))
+);
+const FamilyProfilesSection = lazy(() =>
+  import('./components/FamilyProfilesSection.tsx').then((m) => ({ default: m.FamilyProfilesSection }))
+);
+const SettingsSection = lazy(() =>
+  import('./components/SettingsSection.tsx').then((m) => ({ default: m.SettingsSection }))
+);
+
+/**
+ * Skeleton placeholder displayed by `Suspense` while a lazy-loaded section chunk downloads.
+ *
+ * @returns JSX skeleton layout matching dashboard cards.
+ */
+function SectionSkeletonFallback() {
+  return (
+    <div className="space-y-4" aria-busy="true" aria-label="Loading section">
+      <div className="h-8 w-56 skeleton" />
+      <div className="h-4 w-80 skeleton" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+        <div className="h-32 card skeleton" />
+        <div className="h-32 card skeleton" />
+        <div className="h-32 card skeleton" />
+      </div>
+      <div className="h-56 card skeleton" />
+    </div>
+  );
+}
 
 interface NavItem {
   id: NavSection;
@@ -772,7 +817,8 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div key={section} className="section-transition">
+            <Suspense fallback={<SectionSkeletonFallback />}>
+              <div key={section} className="section-transition">
               {section === 'overview' && (
                 <OverviewSection
                   familyName={activeFamily?.name || 'Household'}
@@ -899,7 +945,8 @@ export default function App() {
                   onFamiliesChanged={loadAllWorkspace}
                 />
               )}
-            </div>
+              </div>
+            </Suspense>
           )}
         </main>
 

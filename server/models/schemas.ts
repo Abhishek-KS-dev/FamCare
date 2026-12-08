@@ -14,6 +14,7 @@ export interface IUserDoc extends Document {
   verificationExpires?: Date | null;
   resetTokenHash?: string | null;
   resetExpires?: Date | null;
+  tokenVersion?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -29,6 +30,7 @@ const UserSchema = new Schema<IUserDoc>(
     verificationExpires: { type: Date, default: null },
     resetTokenHash: { type: String, default: null, index: true },
     resetExpires: { type: Date, default: null },
+    tokenVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

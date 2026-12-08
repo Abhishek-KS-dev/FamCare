@@ -28,8 +28,9 @@ import { fetchProductByBarcode, searchOpenFoodFactsProducts } from './openFoodFa
 import { searchIFCT } from './ifct.ts';
 
 const AGENT_MODEL = process.env.GEMINI_AGENT_MODEL?.trim() || 'gemini-4-hydrogen';
-const MAX_TOOL_CALLS = 8;
-const GEMINI_TURN_TIMEOUT_MS = 20000;
+const MAX_GEMINI_TURNS = 4;
+const GEMINI_TURN_TIMEOUT_MS = 10000;
+const AGENT_GLOBAL_DEADLINE_MS = 45000;
 
 /**
  * Creates a configured Google Gemini SDK client when `GEMINI_API_KEY` is present and
@@ -706,6 +707,7 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
   let geminiUnavailableReason: string | null = null;
   let agentSummary = '';
 
+  const runStartedAt = Date.now();
   const ai = getGeminiClient();
 
   if (ai) {
@@ -746,9 +748,15 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
         },
       ];
 
-      let toolCallsUsed = 0;
+      let turnsUsed = 0;
 
-      while (toolCallsUsed < MAX_TOOL_CALLS) {
+      while (turnsUsed < MAX_GEMINI_TURNS) {
+        const remainingMs = AGENT_GLOBAL_DEADLINE_MS - (Date.now() - runStartedAt);
+        if (remainingMs <= 500) {
+          throw new Error('Food Intelligence Agent reached its 45-second global deadline; using deterministic fallback.');
+        }
+
+        turnsUsed++;
         const response = await withTimeout(
           ai.models.generateContent({
             model: AGENT_MODEL,
@@ -758,7 +766,7 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
               tools: [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }],
             },
           }),
-          GEMINI_TURN_TIMEOUT_MS,
+          Math.min(GEMINI_TURN_TIMEOUT_MS, remainingMs),
           'Gemini agent turn'
         );
 
@@ -776,29 +784,41 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
           contents.push(modelContent);
         }
 
-        const responseParts = [];
-        for (const call of calls) {
-          if (toolCallsUsed >= MAX_TOOL_CALLS) break;
-          toolCallsUsed++;
-          const toolResult = await executeAgentTool(
-            call.name || '',
-            (call.args as Record<string, unknown>) || {},
-            input,
-            state
-          );
-          responseParts.push({
-            functionResponse: {
-              id: call.id,
-              name: call.name || 'unknown_tool',
-              response: { result: toolResult },
-            },
-          });
+        const remainingForToolsMs = AGENT_GLOBAL_DEADLINE_MS - (Date.now() - runStartedAt);
+        if (remainingForToolsMs <= 500) {
+          throw new Error('Food Intelligence Agent reached its 45-second global deadline; using deterministic fallback.');
         }
+
+        const responseParts = await withTimeout(
+          Promise.all(
+            calls.map(async (call) => {
+              const toolResult = await executeAgentTool(
+                call.name || '',
+                (call.args as Record<string, unknown>) || {},
+                input,
+                state
+              );
+              return {
+                functionResponse: {
+                  id: call.id,
+                  name: call.name || 'unknown_tool',
+                  response: { result: toolResult },
+                },
+              };
+            })
+          ),
+          remainingForToolsMs,
+          'Agent global deadline (45s)'
+        );
 
         contents.push({
           role: 'user',
           parts: responseParts,
         });
+      }
+
+      if (Date.now() - runStartedAt >= AGENT_GLOBAL_DEADLINE_MS) {
+        throw new Error('Food Intelligence Agent reached its 45-second global deadline; using deterministic fallback.');
       }
 
       // Safety guardrail: Ensure deterministic checks were NOT skipped by the LLM when a product exists
@@ -831,14 +851,22 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
           (state.familyCompatibility?.status === 'CONFLICT' || input.requestAlternatives) &&
           !state.alternatives
         ) {
-          await executeAgentTool(
-            'recommend_alternatives',
-            {
-              searchQuery: deriveAlternativeSearchTerms(state.product),
-              reason: 'Retrieve Open Food Facts alternatives due to family conflict or explicit request.',
-            },
-            input,
-            state
+          const remainingAltMs = AGENT_GLOBAL_DEADLINE_MS - (Date.now() - runStartedAt);
+          if (remainingAltMs <= 1000) {
+            throw new Error('Food Intelligence Agent reached its 45-second global deadline; using deterministic fallback.');
+          }
+          await withTimeout(
+            executeAgentTool(
+              'recommend_alternatives',
+              {
+                searchQuery: deriveAlternativeSearchTerms(state.product),
+                reason: 'Retrieve Open Food Facts alternatives due to family conflict or explicit request.',
+              },
+              input,
+              state
+            ),
+            remainingAltMs,
+            'Agent global deadline (45s)'
           );
         }
       }
@@ -853,10 +881,19 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
         err instanceof Error ? err.message : 'Gemini API call failed; executed deterministic backend workflow.';
       orchestrationMode = 'deterministic_fallback';
       modelUsed = null;
-      if (state.executionLogs.length === 0) {
+      const withinDeadline = Date.now() - runStartedAt < AGENT_GLOBAL_DEADLINE_MS;
+      if (state.executionLogs.length === 0 && withinDeadline) {
         await runDeterministicWorkflow(input, state);
       } else {
-        // Complete any remaining required deterministic tools
+        // Complete any fast local deterministic checks (skipping slow remote calls if deadline elapsed).
+        if (!state.productFound && input.taskType === 'barcode_analysis' && !state.product) {
+          await executeAgentTool(
+            'retrieve_product_info',
+            { barcode: input.barcode, reason: 'Fallback barcode lookup' },
+            input,
+            state
+          );
+        }
         if (state.productFound && state.product) {
           if (!state.ingredientAnalysis) {
             await executeAgentTool('analyze_ingredients_and_allergens', { reason: 'Fallback ingredient check' }, input, state);
@@ -867,7 +904,11 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
           if (input.familyMember && !state.familyCompatibility) {
             await executeAgentTool('check_family_compatibility', { reason: 'Fallback family check' }, input, state);
           }
-          if ((state.familyCompatibility?.status === 'CONFLICT' || input.requestAlternatives) && !state.alternatives) {
+          if (
+            withinDeadline &&
+            (state.familyCompatibility?.status === 'CONFLICT' || input.requestAlternatives) &&
+            !state.alternatives
+          ) {
             await executeAgentTool('recommend_alternatives', { reason: 'Fallback alternatives search' }, input, state);
           }
         }
@@ -1077,22 +1118,30 @@ export async function runFoodComparisonAgent(
         conflictCount: it.familyCompatibility?.conflicts.length ?? 0,
       }));
 
-      const resp = await ai.models.generateContent({
-        model: AGENT_MODEL,
-        contents: `Summarize the key nutritional, price, and anonymized compatibility differences across these products in 3–4 crisp sentences. Never invent unavailable values and never claim a product is guaranteed allergen-free.\n${JSON.stringify(
-          comparisonBrief,
-          null,
-          2
-        )}`,
-      });
+      const resp = await withTimeout(
+        ai.models.generateContent({
+          model: AGENT_MODEL,
+          contents: `Summarize the key nutritional, price, and anonymized compatibility differences across these products in 3–4 crisp sentences. Never invent unavailable values and never claim a product is guaranteed allergen-free.\n${JSON.stringify(
+            comparisonBrief,
+            null,
+            2
+          )}`,
+        }),
+        GEMINI_TURN_TIMEOUT_MS,
+        'Gemini comparison agent'
+      );
       if (resp.text?.trim()) {
         agentSummary = resp.text.trim();
         orchestrationMode = 'gemini_agent';
         modelUsed = AGENT_MODEL;
+      } else {
+        geminiUnavailableReason = 'Gemini returned an empty comparison summary; used deterministic fallback.';
       }
     } catch (err) {
       geminiUnavailableReason =
         err instanceof Error ? err.message : 'Gemini unavailable; generated deterministic comparison summary.';
+      orchestrationMode = 'deterministic_fallback';
+      modelUsed = null;
     }
   } else {
     geminiUnavailableReason = 'GEMINI_API_KEY not configured; generated deterministic comparison summary.';

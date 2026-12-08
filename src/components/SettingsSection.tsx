@@ -6,6 +6,7 @@
 import { Database, KeyRound, Save, Trash2, UserCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, type AuthUser, type FamilyRecord, type HealthResponse } from '../services/api.ts';
+import { ConfirmDialog } from './ConfirmDialog.tsx';
 
 interface SettingsSectionProps {
   user: AuthUser;
@@ -45,6 +46,8 @@ export function SettingsSection({
   const [familyErr, setFamilyErr] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
+  const [pendingDeleteFamily, setPendingDeleteFamily] = useState<FamilyRecord | null>(null);
+  const [deletingFamily, setDeletingFamily] = useState(false);
 
   /**
    * Saves updated display name and preferred currency via `api.updateProfile`.
@@ -118,11 +121,15 @@ export function SettingsSection({
    */
   const handleDeleteFamily = async (id: string) => {
     setFamilyErr(null);
+    setDeletingFamily(true);
     try {
       await api.deleteFamily(id);
+      setPendingDeleteFamily(null);
       await onFamiliesChanged();
     } catch (err) {
       setFamilyErr(err instanceof Error ? err.message : 'Unable to delete group.');
+    } finally {
+      setDeletingFamily(false);
     }
   };
 
@@ -296,7 +303,7 @@ export function SettingsSection({
                 {families.length > 1 && (
                   <button
                     type="button"
-                    onClick={() => void handleDeleteFamily(fam.id)}
+                    onClick={() => setPendingDeleteFamily(fam)}
                     aria-label={`Delete family group ${fam.name}`}
                     className="p-1.5 text-[var(--color-surface-500)] hover:text-[var(--color-danger-700)] hover:bg-[var(--color-danger-50)] rounded-lg cursor-pointer"
                   >
@@ -333,6 +340,21 @@ export function SettingsSection({
           </p>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteFamily)}
+        title="Delete family group?"
+        description={
+          pendingDeleteFamily
+            ? `Delete family group "${pendingDeleteFamily.name}"? This removes the group and its member profiles.`
+            : ''
+        }
+        loading={deletingFamily}
+        onCancel={() => setPendingDeleteFamily(null)}
+        onConfirm={() => {
+          if (pendingDeleteFamily) return handleDeleteFamily(pendingDeleteFamily.id);
+        }}
+      />
     </div>
   );
 }
