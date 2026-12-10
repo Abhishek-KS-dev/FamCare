@@ -90,7 +90,7 @@ export function parseOcrLabelText(rawText: string): ParsedOcrDraft {
 
   // Extract E-number additives
   const additivesSet = new Set<string>();
-  const eMatches = cleaned.match(/\bE\s?\d{3}[a-z]?\b/gi) || [];
+  const eMatches = cleaned.match(/(?<!vitamin\s)\bE\s?\d{3}[a-z]?\b/gi) || [];
   for (const m of eMatches) {
     additivesSet.add(m.replace(/\s+/g, '').toUpperCase());
   }

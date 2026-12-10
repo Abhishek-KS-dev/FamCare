@@ -142,6 +142,8 @@ const MonthlyBudgetSchema = new Schema<IMonthlyBudgetDoc>(
 );
 
 MonthlyBudgetSchema.index({ userId: 1, familyId: 1, month: 1 }, { unique: true });
+FamilyMemberSchema.index({ userId: 1, familyId: 1 });
+PurchaseHistorySchema.index({ userId: 1, familyId: 1, purchasedAt: -1 });
 
 export const UserModel: Model<IUserDoc> =
   (mongoose.models.User as Model<IUserDoc>) || mongoose.model<IUserDoc>('User', UserSchema);

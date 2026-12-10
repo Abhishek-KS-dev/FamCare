@@ -78,6 +78,16 @@ function createSingleUseToken(ttlMs: number): {
   };
 }
 
+let dummyPasswordHash: string | null = null;
+
+/** Lazily builds a throwaway bcrypt hash (cost 12, same as real users) used only for timing equalisation. */
+function getDummyPasswordHash(): string {
+  if (!dummyPasswordHash) {
+    dummyPasswordHash = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 12);
+  }
+  return dummyPasswordHash;
+}
+
 /**
  * Extracts the client IP address from forwarded headers or socket metadata for rate limiting.
  *
@@ -85,10 +95,8 @@ function createSingleUseToken(ttlMs: number): {
  * @returns Best-effort client IP string.
  */
 function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
-  }
+  // `req.ip` honours Express's `trust proxy` setting (enabled only for Vercel in api/index.ts),
+  // so a client can no longer dodge rate limits by spoofing an X-Forwarded-For header.
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
@@ -661,6 +669,8 @@ apiRouter.post('/auth/login', async (req, res: Response) => {
 
     const user = await db.users.findByEmail(email);
     if (!user) {
+      // Burn the same bcrypt time as a real check so response timing cannot reveal which emails exist.
+      await bcrypt.compare(password, getDummyPasswordHash());
       recordAuthRateLimitHit('login', req, email);
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
@@ -719,7 +729,8 @@ apiRouter.get('/auth/me', requireAuth, async (req: AuthenticatedRequest, res: Re
         createdAt: user.createdAt,
       },
     });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /auth/me failed:', err);
     res.status(500).json({ error: 'Failed to load profile.' });
   }
 });
@@ -751,7 +762,8 @@ apiRouter.put('/auth/profile', requireAuth, async (req: AuthenticatedRequest, re
     res.json({
       user: { id: updated.id, name: updated.name, email: updated.email, currency: updated.currency },
     });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /auth/profile failed:', err);
     res.status(500).json({ error: 'Failed to update profile.' });
   }
 });
@@ -793,7 +805,8 @@ apiRouter.put('/auth/password', requireAuth, async (req: AuthenticatedRequest, r
       tokenVersion: (user.tokenVersion ?? 0) + 1,
     });
     res.json({ ok: true, message: 'Password updated successfully.' });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /auth/password failed:', err);
     res.status(500).json({ error: 'Failed to update password.' });
   }
 });
@@ -819,7 +832,8 @@ apiRouter.get('/families', requireAuth, async (req: AuthenticatedRequest, res: R
       families = [created];
     }
     res.json({ families });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /families failed:', err);
     res.status(500).json({ error: 'Failed to load family groups.' });
   }
 });
@@ -842,7 +856,8 @@ apiRouter.post('/families', requireAuth, async (req: AuthenticatedRequest, res: 
     }
     const family = await db.families.create(req.user!.userId, name);
     res.status(201).json({ family });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /families failed:', err);
     res.status(500).json({ error: 'Failed to create family group.' });
   }
 });
@@ -869,7 +884,8 @@ apiRouter.put('/families/:id', requireAuth, async (req: AuthenticatedRequest, re
       return;
     }
     res.json({ family: updated });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /families/:id failed:', err);
     res.status(500).json({ error: 'Failed to update family group.' });
   }
 });
@@ -896,7 +912,8 @@ apiRouter.delete('/families/:id', requireAuth, async (req: AuthenticatedRequest,
       return;
     }
     res.json({ ok: true });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /families/:id failed:', err);
     res.status(500).json({ error: 'Failed to delete family group.' });
   }
 });
@@ -918,7 +935,8 @@ apiRouter.get('/family-members', requireAuth, async (req: AuthenticatedRequest, 
     const familyId = typeof req.query.familyId === 'string' ? sanitizeString(req.query.familyId, 40) : undefined;
     const members = await db.familyMembers.listByUser(req.user!.userId, familyId);
     res.json({ members });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /family-members failed:', err);
     res.status(500).json({ error: 'Failed to load family member profiles.' });
   }
 });
@@ -965,7 +983,8 @@ apiRouter.post('/family-members', requireAuth, async (req: AuthenticatedRequest,
     });
 
     res.status(201).json({ member });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /family-members failed:', err);
     res.status(500).json({ error: 'Failed to add family member.' });
   }
 });
@@ -1003,7 +1022,8 @@ apiRouter.put('/family-members/:id', requireAuth, async (req: AuthenticatedReque
     }
 
     res.json({ member: updated });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /family-members/:id failed:', err);
     res.status(500).json({ error: 'Failed to update family member profile.' });
   }
 });
@@ -1024,7 +1044,8 @@ apiRouter.delete('/family-members/:id', requireAuth, async (req: AuthenticatedRe
       return;
     }
     res.json({ ok: true });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /family-members/:id failed:', err);
     res.status(500).json({ error: 'Failed to delete family member profile.' });
   }
 });
@@ -1045,7 +1066,8 @@ apiRouter.get('/products/barcode/:barcode', requireAuth, async (req: Authenticat
     const barcode = sanitizeString(req.params.barcode, 24);
     const result = await fetchProductByBarcode(barcode);
     res.json(result);
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /products/barcode/:barcode failed:', err);
     res.status(500).json({ found: false, product: null, error: 'Failed to query Open Food Facts.' });
   }
 });
@@ -1068,7 +1090,8 @@ apiRouter.get('/products/search', requireAuth, async (req: AuthenticatedRequest,
     }
     const result = await searchOpenFoodFactsProducts(q, { pageSize: 12 });
     res.json(result);
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /products/search failed:', err);
     res.status(500).json({ products: [], queryUsed: '', error: 'Failed to search Open Food Facts.' });
   }
 });
@@ -1183,7 +1206,8 @@ apiRouter.post('/ocr/extract', requireAuth, async (req: AuthenticatedRequest, re
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(cleanedJsonText);
-    } catch {
+    } catch (err) {
+      console.error('[FamCare] /ocr/extract failed:', err);
       res.status(500).json({ error: 'Failed to parse JSON response from Gemini vision model.' });
       return;
     }
@@ -1495,7 +1519,8 @@ apiRouter.get('/purchases', requireAuth, async (req: AuthenticatedRequest, res: 
     const familyId = typeof req.query.familyId === 'string' ? sanitizeString(req.query.familyId, 40) : undefined;
     const purchases = await db.purchases.listByUser(req.user!.userId, familyId);
     res.json({ purchases });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /purchases failed:', err);
     res.status(500).json({ error: 'Failed to load purchase history.' });
   }
 });
@@ -1579,7 +1604,8 @@ apiRouter.post('/purchases', requireAuth, async (req: AuthenticatedRequest, res:
     });
 
     res.status(201).json({ purchase });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /purchases failed:', err);
     res.status(500).json({ error: 'Failed to save purchase record.' });
   }
 });
@@ -1600,7 +1626,8 @@ apiRouter.delete('/purchases/:id', requireAuth, async (req: AuthenticatedRequest
       return;
     }
     res.json({ ok: true });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /purchases/:id failed:', err);
     res.status(500).json({ error: 'Failed to delete purchase record.' });
   }
 });
@@ -1686,7 +1713,8 @@ apiRouter.get('/budgets/summary', requireAuth, async (req: AuthenticatedRequest,
       monthlyTrend,
       budgets,
     });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /budgets/summary failed:', err);
     res.status(500).json({ error: 'Failed to calculate monthly budget summary.' });
   }
 });
@@ -1733,7 +1761,8 @@ apiRouter.post('/budgets', requireAuth, async (req: AuthenticatedRequest, res: R
     });
 
     res.json({ budget });
-  } catch {
+  } catch (err) {
+    console.error('[FamCare] /budgets failed:', err);
     res.status(500).json({ error: 'Failed to save monthly budget.' });
   }
 });

@@ -264,6 +264,7 @@ interface CacheEntry {
 
 const searchCache = new Map<string, CacheEntry>();
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_CACHE_ENTRIES = 200;
 
 /**
  * Searches Open Food Facts by keyword query and optional category tag filter.
@@ -365,6 +366,11 @@ export async function searchOpenFoodFactsProducts(
       };
 
       // Cache successful response (or non-empty results) for 10 minutes
+      // Bound memory: evict the oldest entry (Map keeps insertion order) once the cap is reached.
+      if (searchCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = searchCache.keys().next().value;
+        if (oldestKey !== undefined) searchCache.delete(oldestKey);
+      }
       searchCache.set(cacheKey, { data: result, expiresAt: Date.now() + CACHE_TTL_MS });
 
       return result;

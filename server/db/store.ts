@@ -483,6 +483,9 @@ export const db = {
         const res = await FamilyModel.deleteOne({ _id: id, userId });
         if (res.deletedCount > 0) {
           await FamilyMemberModel.deleteMany({ familyId: id, userId });
+          // Cascade: do not orphan purchase history or budgets (DATA-01).
+          await PurchaseHistoryModel.deleteMany({ familyId: id, userId });
+          await MonthlyBudgetModel.deleteMany({ familyId: id, userId });
           return true;
         }
         return false;
@@ -492,6 +495,8 @@ export const db = {
       data.families = data.families.filter((f) => !(f.id === id && f.userId === userId));
       if (data.families.length === before) return false;
       data.familyMembers = data.familyMembers.filter((m) => !(m.familyId === id && m.userId === userId));
+      data.purchases = data.purchases.filter((p) => !(p.familyId === id && p.userId === userId));
+      data.monthlyBudgets = data.monthlyBudgets.filter((b) => !(b.familyId === id && b.userId === userId));
       writeLocalFile(data);
       return true;
     },

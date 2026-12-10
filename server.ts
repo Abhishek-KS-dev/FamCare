@@ -6,6 +6,7 @@ import { getJwtSecret } from './server/middleware/auth.ts';
 import { resolveAppUrl } from './server/services/email.ts';
 import { initializeDatabase } from './server/db/store.ts';
 import { apiRouter } from './server/routes/api.ts';
+import { securityHeaders } from './server/middleware/security.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +22,7 @@ async function startServer() {
   const PORT = 3000;
 
   app.disable('x-powered-by');
+  app.use(securityHeaders);
   app.use(express.json({ limit: '2mb' }));
 
   const dbStatus = await initializeDatabase();

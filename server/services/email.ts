@@ -128,6 +128,9 @@ function buildFamCareEmailHtml(
 export async function sendVerificationEmail(to: string, link: string): Promise<void> {
   const transporter = createSmtpTransport();
   if (!transporter) {
+    if (process.env.NODE_ENV === 'production' || process.env.VERCEL === '1') {
+      throw new Error('SMTP is not configured; refusing to log secret links in production.');
+    }
     console.log(`[FamCare][DEV EMAIL] Verification link for ${to}: ${link}`);
     return;
   }
@@ -157,6 +160,9 @@ export async function sendVerificationEmail(to: string, link: string): Promise<v
 export async function sendPasswordResetEmail(to: string, link: string): Promise<void> {
   const transporter = createSmtpTransport();
   if (!transporter) {
+    if (process.env.NODE_ENV === 'production' || process.env.VERCEL === '1') {
+      throw new Error('SMTP is not configured; refusing to log secret links in production.');
+    }
     console.log(`[FamCare][DEV EMAIL] Password reset link for ${to}: ${link}`);
     return;
   }

@@ -256,7 +256,7 @@ export function analyzeIngredientsAndAllergens(product: ProductData): Ingredient
   const additivesSet = new Set<string>(product.additivesTags.map((a) => a.toUpperCase()));
   if (ingredientsAvailable) {
     // Match European additive codes such as E322, E 300, or E150d
-    const eNumberMatches = rawText.match(/\bE\s?\d{3}[a-z]?\b/gi) || [];
+    const eNumberMatches = rawText.match(/(?<!vitamin\s)\bE\s?\d{3}[a-z]?\b/gi) || [];
     for (const match of eNumberMatches) {
       additivesSet.add(match.replace(/\s+/g, '').toUpperCase());
     }
