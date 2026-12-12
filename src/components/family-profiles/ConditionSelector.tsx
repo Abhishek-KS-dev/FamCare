@@ -191,7 +191,7 @@ export function ConditionSelector({
     checkedRestrictions.size + checkedAvoid.size + checkedPreferences.size;
 
   return (
-    <div ref={containerRef} className="p-3.5 rounded-xl bg-[var(--color-surface-50)] border border-[var(--color-surface-200)] space-y-3">
+    <div ref={containerRef} className="p-3.5 rounded-xl bg-[var(--color-primary-300)] border border-[var(--color-surface-200)] space-y-3">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <HeartPulse className="w-4 h-4 text-[var(--color-primary-700)] shrink-0" />

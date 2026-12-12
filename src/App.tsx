@@ -425,12 +425,19 @@ export default function App() {
    * @param collapsed - Whether the desktop sidebar is collapsed into icon-only mode.
    * @returns JSX element for the sidebar group.
    */
+  const GROUP_LABEL_COLORS: Record<NavItem['group'], string> = {
+    main: 'text-[var(--color-primary-700)]',
+    identify: 'text-[var(--color-primary-700)]',
+    intelligence: 'text-[var(--color-accent-700)]',
+    household: 'text-[var(--color-violet-700)]',
+  };
+
   const renderNavGroup = (title: string, group: NavItem['group'], collapsed = false) => {
     const items = NAV_ITEMS.filter((i) => i.group === group);
     return (
       <div className="space-y-1">
         {title && !collapsed && (
-          <p className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-surface-400)]">
+          <p className={`px-3 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider ${GROUP_LABEL_COLORS[group]}`}>
             {title}
           </p>
         )}
@@ -448,10 +455,10 @@ export default function App() {
               aria-current={active ? 'page' : undefined}
               className={`group relative w-full flex items-center ${
                 collapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-3 py-2'
-              } text-sm font-medium rounded-xl transition-all duration-150 whitespace-nowrap cursor-pointer ${
+              } text-sm font-medium rounded-xl transition-all duration-150 whitespace-nowrap cursor-pointer border ${
                 active
-                  ? 'bg-[var(--color-primary-50)] text-[var(--color-primary-800)] font-semibold shadow-xs'
-                  : 'text-[var(--color-surface-600)] hover:bg-[var(--color-surface-100)] hover:text-[var(--color-surface-900)]'
+                  ? 'bg-[var(--color-primary-100)]/75 border-[var(--color-primary-200)]/80 text-[var(--color-primary-900)] font-semibold shadow-xs'
+                  : 'border-transparent text-[var(--color-surface-600)] hover:bg-white/70 hover:text-[var(--color-surface-900)]'
               }`}
             >
               {/* Accent bar on active item */}
@@ -467,7 +474,7 @@ export default function App() {
                 className={`w-4 h-4 shrink-0 transition-colors ${
                   active
                     ? 'text-[var(--color-primary-700)]'
-                    : 'text-[var(--color-surface-400)] group-hover:text-[var(--color-surface-700)]'
+                    : 'text-[var(--color-surface-500)] group-hover:text-[var(--color-primary-700)]'
                 }`}
               />
               {!collapsed && <span className="truncate">{item.label}</span>}
@@ -484,10 +491,20 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--color-surface-50)] text-[var(--color-surface-900)] flex">
+    <div className="min-h-screen relative overflow-x-clip bg-gradient-to-br from-[var(--color-canvas-mint)] via-[var(--color-canvas-sage)] to-white text-[var(--color-surface-900)] flex">
+      {/* Subtle low-opacity ambient colour blobs (non-interactive) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -top-28 right-0 w-[420px] h-[420px] rounded-full bg-[var(--color-primary-200)]/25 blur-3xl z-0"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed bottom-0 left-1/4 w-[360px] h-[360px] rounded-full bg-[var(--color-accent-100)]/30 blur-3xl z-0"
+      />
+
       {/* Desktop Collapsible Sidebar */}
       <aside
-        className={`hidden lg:flex lg:flex-col shrink-0 bg-white border-r border-[var(--color-surface-200)] min-h-screen sticky top-0 h-screen transition-[width] duration-200 ease-out z-20 ${
+        className={`hidden lg:flex lg:flex-col shrink-0 bg-[var(--color-sidebar-tint)]/95 backdrop-blur-md border-r border-[var(--color-surface-200)]/90 min-h-screen sticky top-0 h-screen transition-[width] duration-200 ease-out z-20 ${
           sidebarCollapsed ? 'w-[74px]' : 'w-64'
         }`}
       >
@@ -512,9 +529,9 @@ export default function App() {
               onClick={() => setSidebarCollapsed(false)}
               title="Expand sidebar"
               aria-label="Expand sidebar"
-              className="w-9 h-9 rounded-xl bg-gradient-to-br from-[var(--color-primary-600)] to-[var(--color-primary-800)] flex items-center justify-center shadow-xs cursor-pointer"
+              className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-[var(--color-surface-100)] transition-colors cursor-pointer"
             >
-              <img src="/logofam.png" alt="FamCare" className="w-8 h-8" />
+              <img src="/logofam.png" alt="FamCare" className="w-8 h-8 object-contain" />
             </button>
           )}
 
@@ -555,12 +572,12 @@ export default function App() {
         </nav>
 
         {/* User Footer */}
-        <div className="p-3 border-t border-[var(--color-surface-200)] bg-[var(--color-surface-50)]/60 shrink-0">
+        <div className="p-3 border-t border-[var(--color-surface-200)]/80 shrink-0">
           {sidebarCollapsed ? (
             <div className="flex flex-col items-center gap-2">
               <div
                 title={`${user.name} (${user.email})`}
-                className="w-9 h-9 rounded-full bg-[var(--color-primary-100)] text-[var(--color-primary-800)] font-bold text-xs flex items-center justify-center border border-[var(--color-primary-200)]"
+                className="w-9 h-9 rounded-full bg-[var(--color-primary-100)] text-[var(--color-primary-800)] font-bold text-xs flex items-center justify-center border border-[var(--color-primary-200)] shadow-xs"
               >
                 {getInitials(user.name)}
               </div>
@@ -575,7 +592,7 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="rounded-2xl bg-white/85 border border-[var(--color-surface-200)] p-2.5 shadow-xs space-y-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-full bg-[var(--color-primary-100)] text-[var(--color-primary-800)] font-bold text-xs flex items-center justify-center border border-[var(--color-primary-200)] shrink-0">
                   {getInitials(user.name)}
@@ -588,7 +605,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[var(--color-surface-700)] hover:text-[var(--color-danger-700)] bg-white hover:bg-[var(--color-danger-50)] border border-[var(--color-surface-200)] hover:border-[var(--color-danger-200)] rounded-xl transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium text-[var(--color-surface-700)] hover:text-[var(--color-danger-700)] bg-[var(--color-surface-50)] hover:bg-[var(--color-danger-50)] border border-[var(--color-surface-200)] hover:border-[var(--color-danger-200)] rounded-xl transition-colors cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Sign Out</span>
@@ -608,9 +625,7 @@ export default function App() {
           <div className="relative z-10 w-72 max-w-[85vw] bg-white h-full flex flex-col border-r border-[var(--color-surface-200)] shadow-dropdown drawer-enter">
             <div className="h-16 px-4 border-b border-[var(--color-surface-200)] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[var(--color-primary-600)] to-[var(--color-primary-800)] flex items-center justify-center">
-                  <img src="/logofam.png" alt="FamCare" className="w-8 h-8" />
-                </div>
+                <img src="/logofam.png" alt="FamCare" className="w-8 h-8 object-contain" />
                 <span className="font-display text-base font-bold text-[var(--color-surface-900)]">FamCare</span>
               </div>
               <button
@@ -652,9 +667,9 @@ export default function App() {
       )}
 
       {/* Main Viewport */}
-      <div className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-0">
+      <div className="relative z-10 flex-1 flex flex-col min-w-0 pb-20 lg:pb-0">
         {/* Sticky Translucent Blur Header */}
-        <header className="h-16 bg-white/80 backdrop-blur-md border-b border-[var(--color-surface-200)] px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header className="h-16 bg-white/75 backdrop-blur-md border-b border-[var(--color-surface-200)]/80 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -714,12 +729,15 @@ export default function App() {
               {section === 'overview' && (
                 <OverviewSection
                   familyName={activeFamily?.name || 'Household'}
-                  members={members}
+                  members={safeMembers}
                   selectedMember={selectedMember}
+                  selectedMembers={selectedMembers}
                   purchases={purchases}
                   budgetSummary={budgetSummary}
                   latestReport={latestReport}
                   currency={currency}
+                  loading={loadingWorkspace}
+                  onRefresh={() => void loadAllWorkspace()}
                   onNavigate={navigateTo}
                 />
               )}
