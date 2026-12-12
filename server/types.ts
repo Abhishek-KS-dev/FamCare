@@ -87,6 +87,15 @@ export interface FamilyCompatibilityResult {
   safetyNotice: string;
 }
 
+export interface GroupCompatibilitySummary {
+  totalMembers: number;
+  conflictCount: number;
+  cautionCount: number;
+  clearCount: number;
+  worstStatus: FamilyCompatibilityResult['status'];
+  membersWithConflicts: string[];
+}
+
 export interface AlternativeRecommendation {
   barcode: string | null;
   name: string;
@@ -102,6 +111,9 @@ export interface AlternativeRecommendation {
   reasons: string[];
   missingDataWarnings: string[];
   compatibilityNote: string;
+  compatibleMemberCount?: number;
+  totalMembersChecked?: number;
+  conflictingMemberNames?: string[];
   offUrl?: string | null;
 }
 
@@ -111,6 +123,10 @@ export interface AlternativeSearchResult {
   excludedDueToConflict: number;
   excludedNotHealthier: number;
   flaggedIncompleteIngredients: number;
+  hasFullGroupMatch?: boolean;
+  selectedMemberCount?: number;
+  healthComparisonRelaxed?: boolean;
+  profileScreeningSkipped?: boolean;
   recommendations: AlternativeRecommendation[];
   safetyDisclaimer: string;
 }
@@ -237,6 +253,8 @@ export interface AgentAnalysisReport {
   ingredientAnalysis: IngredientAnalysisResult | null;
   nutritionalAnalysis: NutritionalAnalysisResult | null;
   familyCompatibility: FamilyCompatibilityResult | null;
+  memberCompatibility?: FamilyCompatibilityResult[];
+  groupSummary?: GroupCompatibilitySummary | null;
   alternatives: AlternativeSearchResult | null;
   comparisonItems?: ProductComparisonItem[];
   keyDifferences?: string[];
@@ -260,6 +278,8 @@ export interface ProductComparisonItem {
   ingredientAnalysis: IngredientAnalysisResult;
   nutritionalAnalysis: NutritionalAnalysisResult;
   familyCompatibility: FamilyCompatibilityResult | null;
+  memberCompatibility?: FamilyCompatibilityResult[];
+  groupSummary?: GroupCompatibilitySummary | null;
 }
 
 export interface AgentComparisonReport {
@@ -268,6 +288,10 @@ export interface AgentComparisonReport {
   geminiUnavailableReason?: string | null;
   memberId: string | null;
   memberName: string | null;
+  memberIds?: string[];
+  memberNames?: string[];
+  winnerIndex?: number | null;
+  winnerReason?: string | null;
   items: ProductComparisonItem[];
   keyDifferences: string[];
   plan?: string[];
@@ -313,6 +337,9 @@ export interface FamilyMemberRecord {
   dietaryRestrictions: string[];
   foodsToAvoid: string[];
   nutritionalPreferences: string[];
+  conditions?: string[];
+  autoAdded?: Record<string, string[]>;
+  notes?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -383,4 +410,17 @@ export interface QuickParseResponse {
   rawText: string;
   truncated: boolean;
   orchestrationMode: 'gemini_agent' | 'deterministic_fallback';
+}
+
+export interface HealthConditionRecord {
+  id: string;
+  name: string;
+  aliases: string[];
+  category: string;
+  dietaryRestrictions: string[];
+  foodsToAvoid: string[];
+  nutritionalPreferences: string[];
+  valueChecks?: Record<string, { checked: boolean }>;
+  notes: string;
+  sources: string[];
 }

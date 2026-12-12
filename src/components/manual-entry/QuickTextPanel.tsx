@@ -14,10 +14,14 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import type { QuickParseItem } from '../../services/api.ts';
 import { QuickTextReviewTable } from './QuickTextReviewTable.tsx';
-import { SPEECH_LANGUAGES, type SpeechLanguageCode } from './useSpeechRecognition.ts';
+import {
+  SPEECH_LANGUAGES,
+  type SpeechLanguageCode,
+  type VoiceInputMode,
+} from './useSpeechRecognition.ts';
 
 export interface VoiceToastState {
   id: number;
@@ -37,7 +41,9 @@ interface QuickTextPanelProps {
   truncated: boolean;
   parseStatusMessage: string;
   speechSupported: boolean;
+  voiceMode?: VoiceInputMode;
   isListening: boolean;
+  isTranscribing?: boolean;
   permissionDenied: boolean;
   speechError: string | null;
   languageFallbackHint: string | null;
@@ -82,7 +88,9 @@ export function QuickTextPanel({
   truncated,
   parseStatusMessage,
   speechSupported,
+  voiceMode = 'native_speech',
   isListening,
+  isTranscribing = false,
   permissionDenied,
   speechError,
   languageFallbackHint,
@@ -103,6 +111,7 @@ export function QuickTextPanel({
   onEditInGuided,
   onAnalyzeAll,
 }: QuickTextPanelProps) {
+  const [showMicHelp, setShowMicHelp] = useState(false);
   return (
     <div className="card p-6 space-y-4">
       <div>
@@ -122,7 +131,7 @@ export function QuickTextPanel({
               {reviewItems.length} item{reviewItems.length === 1 ? '' : 's'} recognized
             </span>
 
-            {speechSupported && !permissionDenied && (
+            {speechSupported && (
               <div className="flex items-center gap-1.5">
                 <label
                   htmlFor="quick-speech-language"
@@ -178,9 +187,15 @@ export function QuickTextPanel({
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--color-primary-500)] opacity-75" />
                   <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[var(--color-primary-600)]" />
                 </span>
-                <span className="font-semibold">Listening...</span>
+                <span className="font-semibold">
+                  {voiceMode === 'server_transcribe'
+                    ? 'Recording... tap to stop'
+                    : 'Listening...'}
+                </span>
                 <span className="text-[var(--color-primary-700)] hidden sm:inline">
-                  Pause naturally between items; commands like &ldquo;remove milk&rdquo;, &ldquo;change rice to 2 kg&rdquo;, &ldquo;clear all&rdquo;, &ldquo;done&rdquo; work live.
+                  {voiceMode === 'server_transcribe'
+                    ? 'Speak your grocery list, then tap Stop to transcribe and append.'
+                    : 'Pause naturally between items; commands like "remove milk", "change rice to 2 kg", "clear all", "done" work live.'}
                 </span>
               </div>
               <button
@@ -195,21 +210,65 @@ export function QuickTextPanel({
             </div>
           )}
 
-          {(!speechSupported || permissionDenied) && (
-            <div className="px-3.5 py-2.5 rounded-xl bg-[var(--color-surface-100)] border border-[var(--color-surface-200)] text-xs text-[var(--color-surface-600)] flex items-start gap-2">
-              <Info className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-surface-500)]" />
-              <span>
-                {permissionDenied
-                  ? 'Microphone permission was denied. Enable mic access in your browser site settings to dictate lists, or type your items above.'
-                  : 'Voice dictation is not supported in this browser (try Chrome or Edge). You can still type your full grocery list above.'}
+          {isTranscribing && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--color-primary-50)] border border-[var(--color-primary-200)] text-xs text-[var(--color-primary-900)]"
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--color-primary-700)]" />
+              <span className="font-semibold">Transcribing...</span>
+              <span className="text-[var(--color-primary-700)]">
+                Appending spoken items to your grocery list.
               </span>
             </div>
           )}
 
-          {speechError && !permissionDenied && (
-            <div role="alert" className="p-3 rounded-xl bg-[var(--color-warning-50)] border border-[var(--color-warning-200)] text-xs text-[var(--color-warning-800)] flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{speechError}</span>
+          {!speechSupported && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[var(--color-surface-100)] border border-[var(--color-surface-200)] text-xs text-[var(--color-surface-600)] flex items-start gap-2">
+              <Info className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-surface-500)]" />
+              <span>
+                Voice dictation is not supported in this browser. You can still type your full grocery list above.
+              </span>
+            </div>
+          )}
+
+          {(speechError || permissionDenied) && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-[var(--color-warning-50)] border border-[var(--color-warning-200)] text-xs text-[var(--color-warning-900)] space-y-2"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning-700)]" />
+                  <span>
+                    {speechError ||
+                      "Allow the microphone from the lock icon in the address bar, or in Brave's site settings, then reload."}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMicHelp((prev) => !prev)}
+                  aria-expanded={showMicHelp}
+                  className="text-[11px] font-semibold text-[var(--color-primary-800)] underline whitespace-nowrap cursor-pointer"
+                >
+                  {showMicHelp ? 'Hide microphone help' : 'Microphone help'}
+                </button>
+              </div>
+
+              {showMicHelp && (
+                <ul className="pl-6 list-disc text-[11px] text-[var(--color-surface-700)] space-y-1 pt-1 border-t border-[var(--color-warning-200)]">
+                  <li>
+                    <span className="font-semibold">Address bar:</span> Click the lock icon &rarr; Site settings &rarr; Microphone &rarr; Allow, then reload.
+                  </li>
+                  <li>
+                    <span className="font-semibold">Brave Shields / privacy:</span> Open <code className="font-mono">brave://settings/content/microphone</code> and allow <code className="font-mono">http://localhost:3000</code>.
+                  </li>
+                  <li>
+                    <span className="font-semibold">OS privacy:</span> Check Windows Settings &rarr; Privacy &amp; security &rarr; Microphone and allow your browser to access the mic.
+                  </li>
+                </ul>
+              )}
             </div>
           )}
 
@@ -265,16 +324,26 @@ export function QuickTextPanel({
           )}
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {speechSupported && !permissionDenied && !isListening && (
+            {speechSupported && !isListening && (
               <button
                 type="button"
                 onClick={onStartListening}
-                disabled={analyzing}
+                disabled={analyzing || isTranscribing}
                 aria-label="Start voice dictation"
                 className="btn-secondary"
               >
-                <Mic className="w-4 h-4 text-[var(--color-primary-700)]" />
-                <span>{quickText.trim() ? 'Append by voice' : 'Speak list'}</span>
+                {isTranscribing ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[var(--color-primary-700)]" />
+                ) : (
+                  <Mic className="w-4 h-4 text-[var(--color-primary-700)]" />
+                )}
+                <span>
+                  {isTranscribing
+                    ? 'Transcribing...'
+                    : quickText.trim()
+                      ? 'Append by voice'
+                      : 'Speak list'}
+                </span>
               </button>
             )}
 

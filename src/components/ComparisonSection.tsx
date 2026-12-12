@@ -12,6 +12,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Trophy,
+  Users,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Bar } from 'react-chartjs-2';
@@ -22,6 +24,7 @@ import {
   type ProductData,
 } from '../services/api.ts';
 import { formatCurrency } from '../utils/format.ts';
+import { HeaderMemberSelector } from './HeaderMemberSelector.tsx';
 import { ExecutionTraceCard } from './food-analysis/ExecutionTraceCard.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 
@@ -29,11 +32,13 @@ interface ComparisonSectionProps {
   products: ProductData[];
   members: FamilyMemberRecord[];
   selectedMemberId: string | null;
+  selectedMemberIds?: string[];
   currency: string;
   onAddProduct: (product: ProductData) => void;
   onRemoveProduct: (id: string) => void;
   onUpdateProductPrice: (id: string, price: number | null) => void;
   onSelectMember: (id: string | null) => void;
+  onChangeSelectedMemberIds?: (ids: string[]) => void;
 }
 
 /**
@@ -48,11 +53,13 @@ export function ComparisonSection({
   products,
   members,
   selectedMemberId,
+  selectedMemberIds,
   currency,
   onAddProduct,
   onRemoveProduct,
   onUpdateProductPrice,
   onSelectMember,
+  onChangeSelectedMemberIds,
 }: ComparisonSectionProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [searching, setSearching] = useState(false);
@@ -62,6 +69,15 @@ export function ComparisonSection({
   const [comparing, setComparing] = useState(false);
   const [comparison, setComparison] = useState<AgentComparisonReport | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
+
+  const effectiveMemberIds =
+    selectedMemberIds !== undefined
+      ? selectedMemberIds
+      : selectedMemberId
+        ? [selectedMemberId]
+        : [];
+  const handleMemberIdsChange =
+    onChangeSelectedMemberIds ?? ((ids: string[]) => onSelectMember(ids[0] ?? null));
 
   /**
    * Searches Open Food Facts by numeric barcode (`api.lookupBarcode`) or text keywords
@@ -115,7 +131,8 @@ export function ComparisonSection({
     try {
       const { comparison: result } = await api.compareProducts({
         products,
-        familyMemberId: selectedMemberId,
+        familyMemberId: effectiveMemberIds[0] ?? null,
+        memberIds: effectiveMemberIds,
       });
       setComparison(result);
     } catch (err) {
@@ -147,24 +164,25 @@ export function ComparisonSection({
           </h2>
 
           <div className="flex items-center gap-2 text-xs">
-            <label htmlFor="compare-member" className="text-[var(--color-surface-500)] font-medium whitespace-nowrap">
-              Family member:
-            </label>
-            <select
-              id="compare-member"
-              value={selectedMemberId || ''}
-              onChange={(e) => onSelectMember(e.target.value || null)}
-              className="input py-1.5 px-3 text-xs w-auto"
-            >
-              <option value="">None (Nutrition & Ingredients Only)</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+            <span className="text-[var(--color-surface-500)] font-medium whitespace-nowrap">
+              Screening:
+            </span>
+            <HeaderMemberSelector
+              members={members}
+              selectedMemberIds={effectiveMemberIds}
+              onChangeSelectedIds={handleMemberIdsChange}
+            />
           </div>
         </div>
+
+        {effectiveMemberIds.length === 0 && (
+          <div className="p-3 rounded-xl bg-[var(--color-surface-50)] border border-[var(--color-surface-200)] text-xs text-[var(--color-surface-600)] flex items-center gap-2">
+            <Users className="w-4 h-4 text-[var(--color-surface-400)] shrink-0" />
+            <span>
+              Select at least one member to screen compatibility across products (nutrition-only comparison still works).
+            </span>
+          </div>
+        )}
 
         <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col sm:flex-row gap-2.5">
           <input
@@ -305,11 +323,33 @@ export function ComparisonSection({
                 Comparison Summary & Key Differences
               </h2>
               <span className="badge">
-                {comparison.memberName
-                  ? `Screened for ${comparison.memberName}`
-                  : 'No family profile selected'}
+                {comparison.memberNames && comparison.memberNames.length > 1
+                  ? `Screened for ${comparison.memberNames.length} members (${comparison.memberNames.join(', ')})`
+                  : comparison.memberName
+                    ? `Screened for ${comparison.memberName}`
+                    : 'No family profile selected'}
               </span>
             </div>
+
+            {comparison.winnerIndex !== null &&
+              comparison.winnerIndex !== undefined &&
+              comparison.items[comparison.winnerIndex] && (
+                <div className="p-3.5 rounded-xl bg-[var(--color-primary-50)] border border-[var(--color-primary-200)] flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-lg bg-[var(--color-primary-100)] text-[var(--color-primary-700)] flex items-center justify-center shrink-0">
+                    <Trophy className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[var(--color-primary-900)]">
+                      Overall Winner: {comparison.items[comparison.winnerIndex].product.name}
+                    </p>
+                    {comparison.winnerReason && (
+                      <p className="text-[11px] text-[var(--color-primary-800)] mt-0.5">
+                        {comparison.winnerReason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
 
             <p className="text-sm text-[var(--color-surface-700)] leading-relaxed">{comparison.agentSummary}</p>
 
@@ -347,36 +387,80 @@ export function ComparisonSection({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-surface-100)] text-xs">
-                  {comparison.memberName && (
-                    <tr>
-                      <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)]">
-                        Compatibility ({comparison.memberName})
-                      </td>
-                      {comparison.items.map((it) => {
-                        const c = it.familyCompatibility;
-                        return (
-                          <td key={it.product.id} className="py-3 px-4">
-                            {c?.status === 'CONFLICT' ? (
-                              <span className="badge badge-danger">
-                                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                                <span>{c.conflicts.length} Conflict(s)</span>
-                              </span>
-                            ) : c?.status === 'CAUTION_INCOMPLETE_DATA' ? (
-                              <span className="badge badge-warning">
-                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                <span>Missing Ingredients</span>
-                              </span>
-                            ) : (
-                              <span className="badge badge-success">
-                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                                <span>No Known Conflicts</span>
-                              </span>
-                            )}
+                  {(() => {
+                    const matrixMembers = comparison.items[0]?.memberCompatibility ?? [];
+                    if (matrixMembers.length > 0) {
+                      return matrixMembers.map((memberCol, memberIdx) => (
+                        <tr key={memberCol.memberId}>
+                          <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)]">
+                            Compatibility ({memberCol.memberName})
                           </td>
-                        );
-                      })}
-                    </tr>
-                  )}
+                          {comparison.items.map((it) => {
+                            const c =
+                              it.memberCompatibility?.find((mc) => mc.memberId === memberCol.memberId) ??
+                              it.memberCompatibility?.[memberIdx] ??
+                              null;
+                            return (
+                              <td key={it.product.id} className="py-3 px-4">
+                                {c?.status === 'CONFLICT' ? (
+                                  <span
+                                    className="badge badge-danger"
+                                    title={c.conflicts.map((x) => x.ruleTriggered).join(', ')}
+                                  >
+                                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{c.conflicts.length} Conflict(s)</span>
+                                  </span>
+                                ) : c?.status === 'CAUTION_INCOMPLETE_DATA' ? (
+                                  <span className="badge badge-warning">
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Missing Ingredients</span>
+                                  </span>
+                                ) : (
+                                  <span className="badge badge-success">
+                                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                    <span>No Known Conflicts</span>
+                                  </span>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ));
+                    }
+                    if (comparison.memberName) {
+                      return (
+                        <tr>
+                          <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)]">
+                            Compatibility ({comparison.memberName})
+                          </td>
+                          {comparison.items.map((it) => {
+                            const c = it.familyCompatibility;
+                            return (
+                              <td key={it.product.id} className="py-3 px-4">
+                                {c?.status === 'CONFLICT' ? (
+                                  <span className="badge badge-danger">
+                                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{c.conflicts.length} Conflict(s)</span>
+                                  </span>
+                                ) : c?.status === 'CAUTION_INCOMPLETE_DATA' ? (
+                                  <span className="badge badge-warning">
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Missing Ingredients</span>
+                                  </span>
+                                ) : (
+                                  <span className="badge badge-success">
+                                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                    <span>No Known Conflicts</span>
+                                  </span>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    }
+                    return null;
+                  })()}
                   <tr>
                     <td className="py-3 px-5 font-semibold text-[var(--color-surface-900)]">Nutri-Score</td>
                     {comparison.items.map((it) => (

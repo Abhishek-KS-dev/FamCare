@@ -20,6 +20,7 @@ import { parseOcrLabelText } from '../utils/ocrParser.ts';
 
 interface OcrScannerSectionProps {
   selectedMember: FamilyMemberRecord | null;
+  selectedMemberIds?: string[];
   onAnalysisComplete: (report: AgentAnalysisReport) => void;
 }
 
@@ -79,7 +80,11 @@ async function downscaleImage(file: File, maxDim = 1280, quality = 0.8): Promise
  * @param props - Active `selectedMember` and `onAnalysisComplete` callback.
  * @returns JSX element for the OCR Label Scanner section.
  */
-export function OcrScannerSection({ selectedMember, onAnalysisComplete }: OcrScannerSectionProps) {
+export function OcrScannerSection({
+  selectedMember,
+  selectedMemberIds,
+  onAnalysisComplete,
+}: OcrScannerSectionProps) {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
@@ -277,9 +282,16 @@ export function OcrScannerSection({ selectedMember, onAnalysisComplete }: OcrSca
 
     setAnalyzing(true);
     try {
+      const effectiveMemberIds =
+        selectedMemberIds !== undefined
+          ? selectedMemberIds
+          : selectedMember
+            ? [selectedMember.id]
+            : [];
       const { report } = await api.analyzeWithAgent({
         taskType: 'ocr_analysis',
-        familyMemberId: selectedMember?.id ?? null,
+        familyMemberId: effectiveMemberIds[0] ?? null,
+        memberIds: effectiveMemberIds,
         requestAlternatives,
         product: {
           name: productName.trim(),

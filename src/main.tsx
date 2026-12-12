@@ -4,7 +4,12 @@
  */
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {ErrorBoundary} from './components/ErrorBoundary.tsx';
 import './index.css';
 
-// Find the root DOM node and render the top-level React component tree.
-createRoot(document.getElementById('root')!).render(<App />);
+// Find the root DOM node and render the top-level React component tree inside an ErrorBoundary.
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary scope="app">
+    <App />
+  </ErrorBoundary>
+);

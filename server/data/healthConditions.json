@@ -1,0 +1,821 @@
+[
+  {
+    "id": "high_cholesterol",
+    "name": "High Cholesterol",
+    "aliases": [
+      "dyslipidemia",
+      "hyperlipidemia",
+      "high ldl",
+      "cholesterol",
+      "ഉയർന്ന കൊളസ്ട്രോൾ",
+      "കൊളസ്ട്രോൾ",
+      "uyarnna cholesterol"
+    ],
+    "category": "Cardiometabolic",
+    "dietaryRestrictions": [],
+    "foodsToAvoid": [
+      "trans fat",
+      "hydrogenated vegetable oil",
+      "vanaspati",
+      "palm oil",
+      "deep fried"
+    ],
+    "nutritionalPreferences": [
+      "Low-Saturated-Fat",
+      "Low-Fat",
+      "High-Fiber"
+    ],
+    "notes": "Limit saturated and trans fats (ghee/butter excess, vanaspati, deep-fried snacks) and increase soluble fiber from oats, pulses, and vegetables.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Healthy Diet Fact Sheet"
+    ]
+  },
+  {
+    "id": "type_2_diabetes",
+    "name": "Type 2 Diabetes",
+    "aliases": [
+      "diabetes",
+      "diabetes mellitus",
+      "high blood sugar",
+      "sugar",
+      "പ്രമേഹം",
+      "ഷുഗർ",
+      "madhumeham",
+      "prameham"
+    ],
+    "category": "Cardiometabolic",
+    "dietaryRestrictions": [],
+    "foodsToAvoid": [
+      "refined sugar",
+      "glucose syrup",
+      "high fructose corn syrup",
+      "maida",
+      "sugar sweetened beverages"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sugar",
+      "Low-Carb",
+      "High-Fiber"
+    ],
+    "notes": "Prioritize complex whole-grain carbohydrates, pulses, and high-fiber vegetables while minimizing free sugars and refined flour.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Guidelines on Sugars Intake"
+    ]
+  },
+  {
+    "id": "prediabetes",
+    "name": "Prediabetes",
+    "aliases": [
+      "borderline diabetes",
+      "impaired glucose tolerance",
+      "borderline sugar",
+      "പ്രീ-ഡയബറ്റിസ്",
+      "പ്രമേഹ സാധ്യത",
+      "borderline prameham"
+    ],
+    "category": "Cardiometabolic",
+    "dietaryRestrictions": [],
+    "foodsToAvoid": [
+      "refined sugar",
+      "high fructose corn syrup",
+      "corn syrup",
+      "refined flour"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sugar",
+      "High-Fiber",
+      "Low-Calorie"
+    ],
+    "notes": "Reduce added sugars and sugary drinks early, pair carbohydrates with protein and fiber, and maintain a healthy energy balance.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Healthy Diet Fact Sheet"
+    ]
+  },
+  {
+    "id": "hypertension",
+    "name": "Hypertension (High Blood Pressure)",
+    "aliases": [
+      "high blood pressure",
+      "high bp",
+      "bp",
+      "രക്തസമ്മർദ്ദം",
+      "ബിപി",
+      "uyarnna rakthasammardam"
+    ],
+    "category": "Cardiometabolic",
+    "dietaryRestrictions": [],
+    "foodsToAvoid": [
+      "monosodium glutamate",
+      "brine",
+      "pickles",
+      "papad",
+      "salted snacks"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sodium",
+      "Low-Saturated-Fat",
+      "High-Fiber"
+    ],
+    "notes": "Keep sodium below 2 g/day (<5 g salt), avoid hidden salt in pickles, papads, sauces, and ultra-processed foods, and favor potassium-rich whole produce.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Guideline: Sodium Intake for Adults and Children"
+    ]
+  },
+  {
+    "id": "chronic_kidney_disease",
+    "name": "Chronic Kidney Disease (CKD)",
+    "aliases": [
+      "ckd",
+      "kidney disease",
+      "renal disease",
+      "വൃക്കരോഗം",
+      "കിഡ്നി രോഗം",
+      "vrikka rogam"
+    ],
+    "category": "Renal",
+    "dietaryRestrictions": [
+      "Low-Potassium",
+      "Low-Phosphorus"
+    ],
+    "foodsToAvoid": [
+      "phosphoric acid",
+      "monosodium phosphate",
+      "potassium chloride",
+      "carambola",
+      "star fruit"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sodium",
+      "Low-Protein"
+    ],
+    "valueChecks": {
+      "Low-Potassium": { "checked": false },
+      "Low-Phosphorus": { "checked": false }
+    },
+    "notes": "Restrict sodium and avoid phosphate additives (like phosphoric acid in colas). Protein, potassium, and phosphorus targets vary sharply by CKD stage — confirm with a nephrologist or renal dietitian.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Sodium Guidance"
+    ]
+  },
+  {
+    "id": "hypothyroidism",
+    "name": "Hypothyroidism",
+    "aliases": [
+      "underactive thyroid",
+      "thyroid",
+      "തൈറോയ്ഡ്",
+      "ഹൈപ്പോതൈറോയ്ഡിസം",
+      "thyroid kuravu"
+    ],
+    "category": "Endocrine",
+    "dietaryRestrictions": [
+      "Iodine-Rich"
+    ],
+    "foodsToAvoid": [
+      "excess soy isolate",
+      "raw cruciferous excess"
+    ],
+    "nutritionalPreferences": [
+      "High-Fiber",
+      "Low-Calorie",
+      "High-Protein"
+    ],
+    "valueChecks": {
+      "Iodine-Rich": { "checked": false }
+    },
+    "notes": "Use iodized salt in moderation, include selenium/protein sources, and keep soy foods separated from thyroid medication timing per clinician guidance.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024"
+    ]
+  },
+  {
+    "id": "hyperthyroidism",
+    "name": "Hyperthyroidism",
+    "aliases": [
+      "overactive thyroid",
+      "graves disease",
+      "ഹൈപ്പർതൈറോയ്ഡിസം",
+      "അമിത തൈറോയ്ഡ്",
+      "thyroid kooduthal"
+    ],
+    "category": "Endocrine",
+    "dietaryRestrictions": [
+      "Caffeine-Free"
+    ],
+    "foodsToAvoid": [
+      "kelp",
+      "seaweed",
+      "caffeine",
+      "energy drinks"
+    ],
+    "nutritionalPreferences": [
+      "High-Protein",
+      "High-Calcium"
+    ],
+    "valueChecks": {
+      "High-Calcium": { "checked": false }
+    },
+    "notes": "Avoid excess iodine-dense seaweed/supplements and caffeine stimulants; support muscle and bone mass with adequate protein and calcium.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024"
+    ]
+  },
+  {
+    "id": "pcos",
+    "name": "PCOS / PCOD",
+    "aliases": [
+      "pcod",
+      "polycystic ovary syndrome",
+      "പിസിഒഎസ്",
+      "പിസിഒഡി",
+      "pcos"
+    ],
+    "category": "Endocrine",
+    "dietaryRestrictions": [],
+    "foodsToAvoid": [
+      "refined sugar",
+      "maida",
+      "trans fat",
+      "sugar sweetened beverages"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sugar",
+      "Low-Carb",
+      "High-Fiber",
+      "High-Protein"
+    ],
+    "notes": "Focus on low-glycemic whole grains, high fiber, and adequate protein while limiting added sugars and refined flour to support insulin sensitivity.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Healthy Diet Fact Sheet"
+    ]
+  },
+  {
+    "id": "gout",
+    "name": "Gout (High Uric Acid)",
+    "aliases": [
+      "hyperuricemia",
+      "uric acid",
+      "സന്ധിവാതം",
+      "യൂറിക് ആസിഡ്",
+      "vatham",
+      "uric acid kooduthal"
+    ],
+    "category": "Metabolic",
+    "dietaryRestrictions": [
+      "Low-Purine",
+      "Alcohol-Free"
+    ],
+    "foodsToAvoid": [
+      "organ meat",
+      "high fructose corn syrup",
+      "sardines",
+      "anchovies",
+      "beer"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sugar",
+      "Low-Fat"
+    ],
+    "notes": "Avoid purine-rich organ meats, certain seafood (sardines/anchovies/shellfish), alcohol, and high-fructose syrups; stay well hydrated.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024"
+    ]
+  },
+  {
+    "id": "celiac_disease",
+    "name": "Celiac Disease",
+    "aliases": [
+      "coeliac disease",
+      "gluten sensitivity",
+      "wheat intolerance",
+      "സീലിയാക് രോഗം",
+      "ഗ്ലൂട്ടൻ അലർജി",
+      "gothambu allergy"
+    ],
+    "category": "Gastrointestinal",
+    "dietaryRestrictions": [
+      "Gluten Restriction"
+    ],
+    "foodsToAvoid": [
+      "wheat",
+      "barley",
+      "rye",
+      "maida",
+      "semolina"
+    ],
+    "nutritionalPreferences": [
+      "High-Fiber"
+    ],
+    "notes": "Strictly eliminate wheat, barley, rye, suji/semolina, and malt extracts; choose naturally gluten-free grains like rice, millets, and pulses.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Food Safety Guidance"
+    ]
+  },
+  {
+    "id": "lactose_intolerance",
+    "name": "Lactose Intolerance",
+    "aliases": [
+      "milk sugar intolerance",
+      "dairy sensitivity",
+      "ലാക്ടോസ് അസഹിഷ്ണുത",
+      "പാൽ ദഹനക്കേട്",
+      "pal dahikkathathu"
+    ],
+    "category": "Gastrointestinal",
+    "dietaryRestrictions": [
+      "Lactose Intolerance"
+    ],
+    "foodsToAvoid": [
+      "milk powder",
+      "whey",
+      "cream",
+      "condensed milk"
+    ],
+    "nutritionalPreferences": [
+      "High-Calcium"
+    ],
+    "valueChecks": {
+      "High-Calcium": { "checked": false }
+    },
+    "notes": "Avoid unfermented dairy/lactose additives and ensure calcium intake through fortified plant milks, ragi, sesame, or small tolerated curd portions.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024"
+    ]
+  },
+  {
+    "id": "anaemia",
+    "name": "Anaemia (Iron Deficiency)",
+    "aliases": [
+      "anemia",
+      "low hemoglobin",
+      "iron deficiency",
+      "വിളർച്ച",
+      "രക്തക്കുറവ്",
+      "vilarcca",
+      "rakthakkuravu"
+    ],
+    "category": "Micronutrient Deficiency",
+    "dietaryRestrictions": [
+      "High-Iron"
+    ],
+    "foodsToAvoid": [
+      "excess tea with meals",
+      "excess coffee with meals"
+    ],
+    "nutritionalPreferences": [
+      "High-Protein"
+    ],
+    "valueChecks": {
+      "High-Iron": { "checked": false }
+    },
+    "notes": "Pair iron-rich foods (green leafy vegetables, pulses, dates, jaggery, meat/fish if eaten) with vitamin-C-rich fruits, and avoid tea/coffee right around iron-rich meals.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Anaemia Prevention Guidelines"
+    ]
+  },
+  {
+    "id": "fatty_liver",
+    "name": "Fatty Liver (MASLD / NAFLD)",
+    "aliases": [
+      "nafld",
+      "masld",
+      "hepatic steatosis",
+      "ഫാറ്റി ലിവർ",
+      "കരൾ കൊഴുപ്പ്",
+      "fatty liver"
+    ],
+    "category": "Hepatic & Metabolic",
+    "dietaryRestrictions": [
+      "Alcohol-Free"
+    ],
+    "foodsToAvoid": [
+      "high fructose corn syrup",
+      "refined sugar",
+      "palm oil",
+      "trans fat",
+      "alcohol"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sugar",
+      "Low-Saturated-Fat",
+      "Low-Calorie",
+      "High-Fiber"
+    ],
+    "notes": "Eliminate alcohol and sugary drinks/fructose syrups, cut saturated fats and ultra-processed calories, and emphasize vegetables and whole grains.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Healthy Diet Fact Sheet"
+    ]
+  },
+  {
+    "id": "heart_disease",
+    "name": "Heart Disease",
+    "aliases": [
+      "coronary artery disease",
+      "cardiac",
+      "cad",
+      "cvd",
+      "ഹൃദ്രോഗം",
+      "hridrogam"
+    ],
+    "category": "Cardiometabolic",
+    "dietaryRestrictions": [],
+    "foodsToAvoid": [
+      "trans fat",
+      "hydrogenated vegetable oil",
+      "palm oil",
+      "excess salt",
+      "processed meat"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sodium",
+      "Low-Saturated-Fat",
+      "Low-Fat",
+      "High-Fiber"
+    ],
+    "notes": "Keep saturated fat and sodium low, avoid trans fats and processed meats, and prioritize fruits, vegetables, whole grains, and nuts/seeds.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Cardiovascular Disease Prevention"
+    ]
+  },
+  {
+    "id": "obesity",
+    "name": "Obesity / Weight Management",
+    "aliases": [
+      "overweight",
+      "weight management",
+      "weight loss",
+      "അമിതവണ്ണം",
+      "തടി",
+      "amithavannam",
+      "thadi"
+    ],
+    "category": "Cardiometabolic",
+    "dietaryRestrictions": [],
+    "foodsToAvoid": [
+      "refined sugar",
+      "deep fried",
+      "sugar sweetened beverages",
+      "glucose syrup"
+    ],
+    "nutritionalPreferences": [
+      "Low-Calorie",
+      "Low-Sugar",
+      "Low-Fat",
+      "High-Fiber",
+      "High-Protein"
+    ],
+    "notes": "Favor nutrient-dense, high-fiber, protein-rich foods while avoiding energy-dense fried snacks and sugary beverages.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Healthy Diet Fact Sheet"
+    ]
+  },
+  {
+    "id": "pregnancy",
+    "name": "Pregnancy",
+    "aliases": [
+      "pregnant",
+      "antenatal",
+      "maternal nutrition",
+      "ഗർഭകാലം",
+      "ഗർഭിണി",
+      "garbhini",
+      "garbhakalam"
+    ],
+    "category": "Life Stage",
+    "dietaryRestrictions": [
+      "Alcohol-Free",
+      "Caffeine-Free",
+      "Folate-Rich",
+      "High-Iron"
+    ],
+    "foodsToAvoid": [
+      "alcohol",
+      "unpasteurized milk",
+      "raw meat",
+      "raw fish",
+      "high mercury fish"
+    ],
+    "nutritionalPreferences": [
+      "High-Protein",
+      "High-Fiber",
+      "High-Calcium"
+    ],
+    "valueChecks": {
+      "Folate-Rich": { "checked": false },
+      "High-Iron": { "checked": false },
+      "High-Calcium": { "checked": false }
+    },
+    "notes": "Avoid alcohol, excess caffeine, unpasteurized dairy, and undercooked animal foods. Prioritize extra protein, iron, folate, calcium, and safe hydration.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Antenatal Care Nutrition Recommendations"
+    ]
+  },
+  {
+    "id": "lactation",
+    "name": "Lactation (Breastfeeding)",
+    "aliases": [
+      "breastfeeding",
+      "nursing mother",
+      "postpartum",
+      "മുലയൂട്ടൽ",
+      "പ്രസവാനന്തരം",
+      "mulayootal"
+    ],
+    "category": "Life Stage",
+    "dietaryRestrictions": [
+      "Alcohol-Free",
+      "Caffeine-Free"
+    ],
+    "foodsToAvoid": [
+      "alcohol",
+      "excess caffeine",
+      "high mercury fish"
+    ],
+    "nutritionalPreferences": [
+      "High-Protein",
+      "High-Fiber",
+      "High-Calcium"
+    ],
+    "valueChecks": {
+      "High-Calcium": { "checked": false }
+    },
+    "notes": "Support increased energy, protein, and calcium needs during breastfeeding while limiting caffeine and avoiding alcohol.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Maternal Nutrition Guidance"
+    ]
+  },
+  {
+    "id": "elderly",
+    "name": "Elderly / Senior Nutrition (60+)",
+    "aliases": [
+      "senior",
+      "older adult",
+      "geriatric",
+      "മുതിർന്നവർ",
+      "വയോജനങ്ങൾ",
+      "muthirnnavar"
+    ],
+    "category": "Life Stage",
+    "dietaryRestrictions": [],
+    "foodsToAvoid": [
+      "excess salt",
+      "trans fat",
+      "deep fried"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sodium",
+      "High-Protein",
+      "High-Fiber",
+      "High-Calcium"
+    ],
+    "valueChecks": {
+      "High-Calcium": { "checked": false }
+    },
+    "notes": "Preserve muscle mass with easy-to-digest protein, support gut motility with fiber, keep sodium low, and maintain calcium and vitamin D intake.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024"
+    ]
+  },
+  {
+    "id": "child",
+    "name": "Child & Adolescent Growth",
+    "aliases": [
+      "children",
+      "kids",
+      "pediatric",
+      "toddler",
+      "കുട്ടികൾ",
+      "ബാലപോഷണം",
+      "kuttikal"
+    ],
+    "category": "Life Stage",
+    "dietaryRestrictions": [
+      "Caffeine-Free"
+    ],
+    "foodsToAvoid": [
+      "caffeine",
+      "energy drinks",
+      "artificial colors",
+      "high fructose corn syrup"
+    ],
+    "nutritionalPreferences": [
+      "High-Protein",
+      "Low-Sugar",
+      "Low-Sodium",
+      "High-Calcium"
+    ],
+    "valueChecks": {
+      "High-Calcium": { "checked": false }
+    },
+    "notes": "Avoid caffeine, energy drinks, excessive free sugars, and ultra-processed snacks; provide balanced protein, calcium, and whole-food meals for healthy growth.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Child Nutrition Guidance"
+    ]
+  },
+  {
+    "id": "gerd_acidity",
+    "name": "GERD / Acidity",
+    "aliases": [
+      "acid reflux",
+      "acidity",
+      "heartburn",
+      "gastritis",
+      "അസിഡിറ്റി",
+      "നെഞ്ചെരിച്ചിൽ",
+      "ഗ്യാസ്",
+      "nenjerichil"
+    ],
+    "category": "Gastrointestinal",
+    "dietaryRestrictions": [
+      "Caffeine-Free",
+      "Alcohol-Free"
+    ],
+    "foodsToAvoid": [
+      "caffeine",
+      "carbonated water",
+      "chili",
+      "vinegar",
+      "peppermint",
+      "deep fried"
+    ],
+    "nutritionalPreferences": [
+      "Low-Fat"
+    ],
+    "notes": "Limit high-fat fried foods, caffeine, carbonated drinks, alcohol, and sharp spices/vinegar that relax the esophageal sphincter or trigger reflux.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024"
+    ]
+  },
+  {
+    "id": "ibs",
+    "name": "Irritable Bowel Syndrome (IBS)",
+    "aliases": [
+      "ibs",
+      "spastic colon",
+      "sensitive gut",
+      "ഐബിഎസ്",
+      "വയറുവേദന",
+      "vayarilakkam"
+    ],
+    "category": "Gastrointestinal",
+    "dietaryRestrictions": [
+      "Low-FODMAP",
+      "Caffeine-Free"
+    ],
+    "foodsToAvoid": [
+      "sorbitol",
+      "mannitol",
+      "inulin",
+      "chicory root",
+      "carbonated drinks"
+    ],
+    "nutritionalPreferences": [
+      "Low-Fat"
+    ],
+    "valueChecks": {
+      "Low-FODMAP": { "checked": false }
+    },
+    "notes": "Avoid sugar alcohols (sorbitol/mannitol), inulin, and excess caffeine; structured low-FODMAP elimination should be guided by a dietitian.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024"
+    ]
+  },
+  {
+    "id": "gallstones",
+    "name": "Gallstones / Gallbladder Care",
+    "aliases": [
+      "gallbladder",
+      "cholelithiasis",
+      "പിത്തസഞ്ചി കല്ല്",
+      "gallbladder stone"
+    ],
+    "category": "Gastrointestinal",
+    "dietaryRestrictions": [],
+    "foodsToAvoid": [
+      "deep fried",
+      "lard",
+      "palm oil",
+      "cream",
+      "butter"
+    ],
+    "nutritionalPreferences": [
+      "Low-Fat",
+      "Low-Saturated-Fat",
+      "High-Fiber"
+    ],
+    "notes": "Avoid heavy saturated fats and deep-fried foods that trigger gallbladder contractions; eat regular high-fiber, lower-fat meals.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024"
+    ]
+  },
+  {
+    "id": "osteoporosis",
+    "name": "Osteoporosis / Low Bone Density",
+    "aliases": [
+      "osteopenia",
+      "weak bones",
+      "bone health",
+      "അസ്ഥിക്ഷയം",
+      "എല്ലു ബലഹീനത",
+      "asthikshayam"
+    ],
+    "category": "Musculoskeletal",
+    "dietaryRestrictions": [
+      "Alcohol-Free"
+    ],
+    "foodsToAvoid": [
+      "phosphoric acid",
+      "excess caffeine",
+      "excess salt"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sodium",
+      "High-Protein",
+      "High-Calcium"
+    ],
+    "valueChecks": {
+      "High-Calcium": { "checked": false }
+    },
+    "notes": "Keep sodium and cola/phosphoric-acid intake low to reduce urinary calcium loss; pair adequate protein with calcium and vitamin D.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024"
+    ]
+  },
+  {
+    "id": "high_triglycerides",
+    "name": "High Triglycerides",
+    "aliases": [
+      "hypertriglyceridemia",
+      "triglycerides",
+      "ട്രൈഗ്ലിസറൈഡ്",
+      "കൊഴുപ്പ് കൂടുതൽ"
+    ],
+    "category": "Cardiometabolic",
+    "dietaryRestrictions": [
+      "Alcohol-Free"
+    ],
+    "foodsToAvoid": [
+      "refined sugar",
+      "high fructose corn syrup",
+      "alcohol",
+      "trans fat"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sugar",
+      "Low-Carb",
+      "Low-Saturated-Fat",
+      "High-Fiber"
+    ],
+    "notes": "Cut alcohol, free sugars, fructose syrups, and excess refined carbohydrates, which strongly elevate blood triglycerides.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Healthy Diet Fact Sheet"
+    ]
+  },
+  {
+    "id": "gestational_diabetes",
+    "name": "Gestational Diabetes",
+    "aliases": [
+      "gdm",
+      "pregnancy diabetes",
+      "ഗർഭകാല പ്രമേഹം",
+      "garbhakala prameham"
+    ],
+    "category": "Life Stage",
+    "dietaryRestrictions": [
+      "Alcohol-Free",
+      "Caffeine-Free"
+    ],
+    "foodsToAvoid": [
+      "refined sugar",
+      "maida",
+      "glucose syrup",
+      "sugar sweetened beverages"
+    ],
+    "nutritionalPreferences": [
+      "Low-Sugar",
+      "Low-Carb",
+      "High-Fiber",
+      "High-Protein"
+    ],
+    "notes": "Control post-meal glucose spikes by replacing simple sugars and refined starches with controlled portions of whole grains, protein, and fiber.",
+    "sources": [
+      "ICMR-NIN Dietary Guidelines for Indians 2024",
+      "WHO Antenatal Care Nutrition Recommendations"
+    ]
+  }
+]

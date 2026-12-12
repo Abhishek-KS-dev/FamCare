@@ -10,6 +10,7 @@ import type {
   CompatibilityConflict,
   FamilyCompatibilityResult,
   FamilyMemberRecord,
+  GroupCompatibilitySummary,
   IngredientAnalysisResult,
   NutrientObservation,
   NutritionalAnalysisResult,
@@ -152,7 +153,97 @@ const DIETARY_RESTRICTION_FORBIDDEN: Record<string, string[]> = {
   halal: ['pork', 'bacon', 'ham', 'lard', 'gelatin', 'gelatine', 'alcohol', 'wine', 'beer', 'rum', 'brandy', 'whisky', 'whiskey'],
   kosher: ['pork', 'bacon', 'ham', 'lard', 'shellfish', 'shrimp', 'prawn', 'crab', 'lobster', 'clam', 'oyster', 'mussel'],
   'nut-free': [...ALLERGEN_SYNONYMS.peanut, ...ALLERGEN_SYNONYMS['tree nuts']],
+  'alcohol-free': ['alcohol', 'wine', 'beer', 'rum', 'brandy', 'whisky', 'whiskey', 'vodka', 'gin', 'ethanol', 'liquor'],
+  'caffeine-free': ['caffeine', 'coffee', 'espresso', 'guarana', 'cola', 'energy drink', 'green tea extract', 'tea extract', 'yerba mate'],
+  'low-purine': [
+    'liver',
+    'kidney',
+    'organ meat',
+    'sweetbread',
+    'anchovy',
+    'anchovies',
+    'sardine',
+    'sardines',
+    'mackerel',
+    'herring',
+    'shrimp',
+    'prawn',
+    'prawns',
+    'crab',
+    'lobster',
+    'shellfish',
+    'mussel',
+    'clam',
+    'scallop',
+    'yeast extract',
+    'beer',
+    'alcohol',
+    'mutton',
+    'beef',
+    'pork',
+    'lamb',
+  ],
 };
+
+// Profile labels intentionally marked checked: false in healthConditions.json because the
+// app's per-100g nutrition schema does not track micronutrients (potassium, phosphorus, iron, calcium, iodine, folate) or FODMAP processing.
+const UNCHECKED_PROFILE_TERMS = new Set([
+  'low-potassium',
+  'low-phosphorus',
+  'iodine-rich',
+  'high-iron',
+  'high-calcium',
+  'folate-rich',
+  'low-fodmap',
+]);
+
+const SUPPORTED_NUTRITIONAL_PREF_MATCHERS = [
+  'low-saturated-fat',
+  'low saturated fat',
+  'low-sugar',
+  'low sugar',
+  'low-sodium',
+  'low sodium',
+  'low-salt',
+  'low salt',
+  'low-fat',
+  'low fat',
+  'low-calorie',
+  'low calorie',
+  'low-carb',
+  'low carb',
+  'low-protein',
+  'low protein',
+  'high-protein',
+  'high protein',
+  'high-fiber',
+  'high fiber',
+  'high-fibre',
+];
+
+/**
+ * Reports whether a curated dietary restriction or nutritional preference string has an
+ * automated deterministic rule implemented in `checkFamilyCompatibilityDeterministic`.
+ *
+ * @param field - Profile list field (`'dietaryRestrictions'` or `'nutritionalPreferences'`).
+ * @param label - Entry value (e.g. `'Low-Saturated-Fat'`, `'Low-Potassium'`).
+ * @returns `true` if checked automatically by the backend rules engine, `false` otherwise.
+ */
+export function isRuleSupportedByChecker(
+  field: 'dietaryRestrictions' | 'nutritionalPreferences',
+  label: string
+): boolean {
+  const norm = label.trim().toLowerCase();
+  if (!norm || UNCHECKED_PROFILE_TERMS.has(norm)) return false;
+
+  if (field === 'dietaryRestrictions') {
+    return Object.keys(DIETARY_RESTRICTION_FORBIDDEN).some(
+      (dietKey) => norm.includes(dietKey) || dietKey.includes(norm)
+    );
+  }
+
+  return SUPPORTED_NUTRITIONAL_PREF_MATCHERS.some((key) => norm.includes(key));
+}
 
 /**
  * Escapes special regular-expression characters in a user-provided term so it can be
@@ -539,6 +630,9 @@ for (const allergy of member.allergies) {
   // 2. Check Dietary Restrictions
   for (const restriction of member.dietaryRestrictions) {
     const norm = restriction.trim().toLowerCase();
+    if (UNCHECKED_PROFILE_TERMS.has(norm)) {
+      continue;
+    }
     let forbiddenTerms: string[] = [];
 
     for (const [dietKey, list] of Object.entries(DIETARY_RESTRICTION_FORBIDDEN)) {
@@ -585,7 +679,22 @@ for (const allergy of member.allergies) {
   const n = product.nutriments;
   for (const pref of member.nutritionalPreferences) {
     const p = pref.trim().toLowerCase();
-    if (p.includes('low-sugar') || p.includes('low sugar') || p.includes('sugar')) {
+    if (UNCHECKED_PROFILE_TERMS.has(p)) {
+      continue;
+    }
+    if (p.includes('low-saturated-fat') || p.includes('low saturated fat')) {
+      if (n.saturatedFat === null) {
+        warnings.push(`Cannot verify "${pref}" preference because saturated fat values are unavailable.`);
+      } else if (n.saturatedFat > 5) {
+        conflicts.push({
+          type: 'nutritional_preference',
+          severity: 'moderate',
+          ruleTriggered: pref,
+          matchedEvidence: `Saturated Fat: ${n.saturatedFat}g / 100g`,
+          explanation: `Saturated fat exceeds the low-saturated-fat preference threshold (> 5g / 100g).`,
+        });
+      }
+    } else if (p.includes('low-sugar') || p.includes('low sugar') || p.includes('sugar')) {
       if (n.sugars === null) {
         warnings.push(`Cannot verify "${pref}" preference because sugar values are unavailable.`);
       } else if (n.sugars > 12.5) {
@@ -633,6 +742,30 @@ for (const allergy of member.allergies) {
           explanation: `Energy (${n.energyKcal} Calorie exceeds the low-calorie preference threshold.`,
         });
       }
+    } else if (p.includes('low-carb') || p.includes('low carb')) {
+      if (n.carbohydrates === null) {
+        warnings.push(`Cannot verify "${pref}" preference because carbohydrate values are unavailable.`);
+      } else if (n.carbohydrates > 25) {
+        conflicts.push({
+          type: 'nutritional_preference',
+          severity: 'moderate',
+          ruleTriggered: pref,
+          matchedEvidence: `Carbohydrates: ${n.carbohydrates}g / 100g`,
+          explanation: `Carbohydrates (${n.carbohydrates}g / 100g) exceed the low-carb preference threshold (> 25g / 100g).`,
+        });
+      }
+    } else if (p.includes('low-protein') || p.includes('low protein')) {
+      if (n.protein === null) {
+        warnings.push(`Cannot verify "${pref}" preference because protein values are unavailable.`);
+      } else if (n.protein > 15) {
+        conflicts.push({
+          type: 'nutritional_preference',
+          severity: 'moderate',
+          ruleTriggered: pref,
+          matchedEvidence: `Protein: ${n.protein}g / 100g`,
+          explanation: `Protein (${n.protein}g / 100g) exceeds the protein-controlled preference threshold (> 15g / 100g).`,
+        });
+      }
     } else if (p.includes('high-protein') || p.includes('high protein')) {
       if (n.protein === null) {
         warnings.push(`Cannot verify "${pref}" preference because protein values are unavailable.`);
@@ -675,18 +808,119 @@ for (const allergy of member.allergies) {
   };
 }
 
+const STATUS_SEVERITY_ORDER: Record<FamilyCompatibilityResult['status'], number> = {
+  CONFLICT: 0,
+  CAUTION_INCOMPLETE_DATA: 1,
+  NO_KNOWN_CONFLICTS_FOUND: 2,
+};
+
 /**
- * Filters, scores, and ranks alternative Open Food Facts products against a source item.
- * Step 1: Deduplicate barcodes and skip the exact source product.
- * Step 2: Exclude any candidate triggering a family member's allergy/dietary conflict.
- * Step 3: Require improvement on >= 1 key metric (less sugar/sat fat/sodium, or more protein/fiber)
- *         and reject candidates with >25% AND >100 kcal more energy (counted in `excludedNotHealthier`).
- * Step 4: Score from baseline 50 using nutrient deltas, +20/-20 for ingredient availability,
- *         and Nutri-Score bonus (A: +12, B: +8, C: +3, D: -3, E: -6), then return top 6.
+ * Aggregates individual member compatibility results into a household `GroupCompatibilitySummary`,
+ * always surfacing `CONFLICT` as the worst status if any member has a conflict.
+ *
+ * @param results - Array of per-member `FamilyCompatibilityResult` objects.
+ * @returns Aggregated `GroupCompatibilitySummary`, or `null` when `results` is empty.
+ */
+export function summarizeGroupCompatibility(
+  results: FamilyCompatibilityResult[]
+): GroupCompatibilitySummary | null {
+  if (results.length === 0) return null;
+
+  let conflictCount = 0;
+  let cautionCount = 0;
+  let clearCount = 0;
+  const membersWithConflicts: string[] = [];
+
+  for (const r of results) {
+    if (r.status === 'CONFLICT') {
+      conflictCount++;
+      membersWithConflicts.push(r.memberId);
+    } else if (r.status === 'CAUTION_INCOMPLETE_DATA') {
+      cautionCount++;
+    } else {
+      clearCount++;
+    }
+  }
+
+  const worstStatus: FamilyCompatibilityResult['status'] =
+    conflictCount > 0
+      ? 'CONFLICT'
+      : cautionCount > 0
+        ? 'CAUTION_INCOMPLETE_DATA'
+        : 'NO_KNOWN_CONFLICTS_FOUND';
+
+  return {
+    totalMembers: results.length,
+    conflictCount,
+    cautionCount,
+    clearCount,
+    worstStatus,
+    membersWithConflicts,
+  };
+}
+
+/**
+ * Picks the single highest-severity compatibility result from a list (CONFLICT first, then
+ * CAUTION_INCOMPLETE_DATA, then NO_KNOWN_CONFLICTS_FOUND) for backward-compatible callers.
+ *
+ * @param results - Per-member compatibility results.
+ * @returns Worst-status `FamilyCompatibilityResult` or `null` if empty.
+ */
+export function pickWorstCompatibilityResult(
+  results: FamilyCompatibilityResult[]
+): FamilyCompatibilityResult | null {
+  if (results.length === 0) return null;
+  let worst = results[0];
+  for (let i = 1; i < results.length; i++) {
+    if (STATUS_SEVERITY_ORDER[results[i].status] < STATUS_SEVERITY_ORDER[worst.status]) {
+      worst = results[i];
+    }
+  }
+  return worst;
+}
+
+/**
+ * Runs `checkFamilyCompatibilityDeterministic` across every selected family member,
+ * sorts results with conflicts first, and computes `groupSummary` + `worstResult`.
+ *
+ * @param product - Product being evaluated.
+ * @param members - Selected family members (0, 1, or many).
+ * @returns `{ memberCompatibility, groupSummary, worstResult }`.
+ */
+export function checkMultiMemberCompatibilityDeterministic(
+  product: ProductData,
+  members: FamilyMemberRecord[]
+): {
+  memberCompatibility: FamilyCompatibilityResult[];
+  groupSummary: GroupCompatibilitySummary | null;
+  worstResult: FamilyCompatibilityResult | null;
+} {
+  if (members.length === 0) {
+    return { memberCompatibility: [], groupSummary: null, worstResult: null };
+  }
+
+  const rawResults = members.map((member) =>
+    checkFamilyCompatibilityDeterministic(product, member)
+  );
+  const memberCompatibility = [...rawResults].sort(
+    (a, b) => STATUS_SEVERITY_ORDER[a.status] - STATUS_SEVERITY_ORDER[b.status]
+  );
+  const groupSummary = summarizeGroupCompatibility(memberCompatibility);
+  const worstResult = pickWorstCompatibilityResult(memberCompatibility);
+
+  return { memberCompatibility, groupSummary, worstResult };
+}
+
+/**
+ * Filters, scores, and ranks alternative Open Food Facts products against a source item
+ * for zero, one, or multiple selected family members.
+ * When multiple members are selected, prefers candidates compatible with ALL members; if none
+ * exist, returns the best partial matches ranked by compatible member count and lists which
+ * members still have conflicts.
  *
  * @param sourceProduct - Original product being replaced.
  * @param candidates - Candidate products fetched from Open Food Facts.
- * @param member - Optional family member for conflict filtering.
+ * @param memberOrMembers - Optional single member, array of members, or `null`.
  * @param queryUsed - Search query string displayed in UI telemetry.
  * @returns `AlternativeSearchResult` with exclusion counts and top 6 ranked recommendations.
  */
@@ -694,13 +928,25 @@ for (const allergy of member.allergies) {
 export function evaluateAlternativeCandidates(
   sourceProduct: ProductData,
   candidates: ProductData[],
-  member: FamilyMemberRecord | null,
-  queryUsed: string
+  memberOrMembers: FamilyMemberRecord | FamilyMemberRecord[] | null,
+  queryUsed: string,
+  options?: { relaxHealthComparison?: boolean; ignoreProfileFilters?: boolean }
 ): AlternativeSearchResult {
+  const ignoreProfileFilters = Boolean(options?.ignoreProfileFilters);
+  const relaxHealthComparison = Boolean(options?.relaxHealthComparison);
+  const members = ignoreProfileFilters
+    ? []
+    : Array.isArray(memberOrMembers)
+      ? memberOrMembers
+      : memberOrMembers
+        ? [memberOrMembers]
+        : [];
+
   let excludedDueToConflict = 0;
   let excludedNotHealthier = 0;
   let flaggedIncompleteIngredients = 0;
-  const recommendations: AlternativeRecommendation[] = [];
+  const fullGroupMatches: AlternativeRecommendation[] = [];
+  const partialGroupMatches: AlternativeRecommendation[] = [];
   const seenBarcodes = new Set<string>();
   if (sourceProduct.barcode) seenBarcodes.add(sourceProduct.barcode);
 
@@ -719,17 +965,36 @@ export function evaluateAlternativeCandidates(
       );
     }
 
-    let compatibilityNote = 'No family profile selected; evaluated on general nutritional comparison.';
-    if (member) {
+    let compatibilityNote = ignoreProfileFilters
+      ? 'Not screened against the profile — check ingredients manually before purchase.'
+      : 'No family profile selected; evaluated on general nutritional comparison.';
+    let compatibleMemberCount = members.length;
+    let conflictingMemberNames: string[] = [];
+
+    if (members.length === 1) {
+      const member = members[0];
       const check = checkFamilyCompatibilityDeterministic(candidate, member);
       if (check.conflicts.length > 0) {
         excludedDueToConflict++;
-        continue; // Strictly exclude candidates with detected conflicts
+        continue; // Strictly exclude candidates with detected conflicts in single-member mode
       }
       if (!hasIngredients) {
         compatibilityNote = `Flagged for review: no conflicts detected in metadata for ${member.name}, but ingredient list is missing.`;
       } else {
         compatibilityNote = `No registered conflicts found in listed ingredients for ${member.name} (verify physical label before consumption).`;
+      }
+    } else if (members.length > 1) {
+      const checks = members.map((m) => checkFamilyCompatibilityDeterministic(candidate, m));
+      const conflicting = checks.filter((c) => c.conflicts.length > 0);
+      compatibleMemberCount = members.length - conflicting.length;
+      conflictingMemberNames = conflicting.map((c) => c.memberName);
+
+      if (conflicting.length === 0) {
+        compatibilityNote = hasIngredients
+          ? `Safe for all ${members.length} selected members in listed ingredients (verify physical label).`
+          : `No conflicts in metadata for all ${members.length} selected members, but ingredient list is missing.`;
+      } else {
+        compatibilityNote = `Partial match: compatible with ${compatibleMemberCount} of ${members.length} selected members. Conflicts with: ${conflictingMemberNames.join(', ')}.`;
       }
     }
 
@@ -824,10 +1089,13 @@ export function evaluateAlternativeCandidates(
       }
     }
 
-    // If not better on any key metric, or worse on energy by a large margin: drop as not healthier
+    // If not better on any key metric, or worse on energy by a large margin: drop as not healthier (unless relaxed)
     if (!isBetterOnKeyMetric || isExcessiveEnergy) {
-      excludedNotHealthier++;
-      continue;
+      if (!relaxHealthComparison) {
+        excludedNotHealthier++;
+        continue;
+      }
+      reasons.push('Health comparison relaxed — check nutrition panel.');
     }
 
     // Strongly prefer candidates WITH listed ingredients over those missing ingredients
@@ -852,7 +1120,7 @@ export function evaluateAlternativeCandidates(
       score -= 10;
     }
 
-    recommendations.push({
+    const rec: AlternativeRecommendation = {
       barcode: candidate.barcode,
       name: candidate.name,
       brand: candidate.brand,
@@ -866,12 +1134,44 @@ export function evaluateAlternativeCandidates(
       reasons,
       missingDataWarnings,
       compatibilityNote,
+      ...(members.length > 0
+        ? {
+            compatibleMemberCount,
+            totalMembersChecked: members.length,
+            conflictingMemberNames,
+          }
+        : {}),
       offUrl: candidate.offUrl,
-    });
+    };
+
+    if (members.length > 1 && conflictingMemberNames.length > 0) {
+      partialGroupMatches.push(rec);
+    } else {
+      fullGroupMatches.push(rec);
+    }
   }
 
-  // Sort: verified ingredients first, then highest rankScore
-  recommendations.sort((a, b) => {
+  let hasFullGroupMatch = true;
+  let chosenRecommendations: AlternativeRecommendation[];
+
+  if (members.length > 1 && fullGroupMatches.length === 0 && partialGroupMatches.length > 0) {
+    // No candidate is safe for every selected member: return best partial matches ranked by compatibleMemberCount.
+    hasFullGroupMatch = false;
+    chosenRecommendations = partialGroupMatches;
+  } else {
+    if (members.length > 1) {
+      excludedDueToConflict += partialGroupMatches.length;
+    }
+    chosenRecommendations = fullGroupMatches;
+  }
+
+  // Sort: compatible member count descending, verified ingredients first, then highest rankScore
+  chosenRecommendations.sort((a, b) => {
+    const aCompat = a.compatibleMemberCount ?? 0;
+    const bCompat = b.compatibleMemberCount ?? 0;
+    if (aCompat !== bCompat) {
+      return bCompat - aCompat;
+    }
     if (a.ingredientsAvailable !== b.ingredientsAvailable) {
       return a.ingredientsAvailable ? -1 : 1;
     }
@@ -884,7 +1184,11 @@ export function evaluateAlternativeCandidates(
     excludedDueToConflict,
     excludedNotHealthier,
     flaggedIncompleteIngredients,
-    recommendations: recommendations.slice(0, 6),
+    hasFullGroupMatch,
+    selectedMemberCount: members.length,
+    healthComparisonRelaxed: relaxHealthComparison,
+    profileScreeningSkipped: ignoreProfileFilters,
+    recommendations: chosenRecommendations.slice(0, 6),
     safetyDisclaimer:
       'Alternatives are retrieved live from Open Food Facts and filtered using available ingredient listings. Absence of an allergen in Open Food Facts data does NOT guarantee a product is allergen-free. Always inspect physical packaging before purchase.',
   };

@@ -3,14 +3,15 @@
  * and saved allergies, dietary restrictions, avoided foods, and preferences.
  * Rendered by `FamilyProfilesSection.tsx`; depends on `FamilyMemberRecord` types and `./constants.ts`.
  */
-import { Check, Pencil, Trash2 } from 'lucide-react';
-import type { FamilyMemberRecord } from '../../services/api.ts';
+import { Check, HeartPulse, Pencil, StickyNote, Trash2 } from 'lucide-react';
+import type { FamilyMemberRecord, HealthConditionRecord } from '../../services/api.ts';
 import { AVATAR_TONES, getInitials } from './constants.ts';
 
 interface MemberProfileCardProps {
   member: FamilyMemberRecord;
   index: number;
   isSelected: boolean;
+  conditionsCatalog?: HealthConditionRecord[];
   onToggleSelect: () => void;
   onEdit: () => void;
   onRequestDelete: () => void;
@@ -19,22 +20,26 @@ interface MemberProfileCardProps {
 /**
  * Renders a single family member profile card inside the Members column.
  *
- * @param props - Member record, color index, selection state, and action callbacks.
+ * @param props - Member record, color index, selection state, conditions catalog, and action callbacks.
  * @returns JSX element for the family member card.
  */
 export function MemberProfileCard({
   member: m,
   index,
   isSelected,
+  conditionsCatalog = [],
   onToggleSelect,
   onEdit,
   onRequestDelete,
 }: MemberProfileCardProps) {
   const avatarTone = AVATAR_TONES[index % AVATAR_TONES.length];
+  const conditionNameMap = new Map(conditionsCatalog.map((c) => [c.id, c.name]));
+  const memberConditions = Array.isArray(m.conditions) ? m.conditions : [];
+  const memberNotes = typeof m.notes === 'string' ? m.notes.trim() : '';
 
   return (
     <div
-      className={`card p-5 transition-all ${
+      className={`card p-5 transition-all h-full flex flex-col ${
         isSelected
           ? 'border-[var(--color-primary-500)] ring-2 ring-[var(--color-primary-500)]/15'
           : ''
@@ -137,6 +142,32 @@ export function MemberProfileCard({
             {m.nutritionalPreferences.length > 0 ? m.nutritionalPreferences.join(', ') : 'None'}
           </span>
         </div>
+        {memberConditions.length > 0 && (
+          <div className="sm:col-span-2 pt-1">
+            <span className="inline-flex items-center gap-1 font-semibold text-[var(--color-surface-800)]">
+              <HeartPulse className="w-3.5 h-3.5 text-[var(--color-primary-700)]" />
+              <span>Health Conditions:</span>
+            </span>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {memberConditions.map((cid) => (
+                <span
+                  key={cid}
+                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--color-primary-50)] text-[var(--color-primary-800)] border border-[var(--color-primary-200)]"
+                >
+                  {conditionNameMap.get(cid) || cid}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {memberNotes && (
+          <div className="sm:col-span-2 pt-1">
+            <div className="flex items-start gap-1.5 px-2.5 py-2 rounded-lg bg-[var(--color-surface-50)] border border-[var(--color-surface-200)] text-[11px] text-[var(--color-surface-700)]">
+              <StickyNote className="w-3.5 h-3.5 text-[var(--color-surface-500)] shrink-0 mt-0.5" />
+              <p className="leading-relaxed">{memberNotes}</p>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

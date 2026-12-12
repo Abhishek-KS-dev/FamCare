@@ -3,15 +3,21 @@
  * allergies, dietary restrictions, avoided foods, and nutritional preferences.
  * Connects to `api.createFamily`, `api.createMember`, `api.updateMember`, and `api.deleteMember`.
  */
-import { Plus, ShieldCheck, Users } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { api, type FamilyMemberRecord, type FamilyRecord } from '../services/api.ts';
+import { Plus, ShieldCheck, UserPlus, Users } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  api,
+  type FamilyMemberRecord,
+  type FamilyRecord,
+  type HealthConditionRecord,
+} from '../services/api.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import {
   EMPTY_MEMBER_FORM,
   type MemberFormValues,
   parseCommaList,
 } from './family-profiles/constants.ts';
+import { MemberFormDrawer } from './family-profiles/MemberFormDrawer.tsx';
 import { MemberProfileCard } from './family-profiles/MemberProfileCard.tsx';
 import { MemberProfileForm } from './family-profiles/MemberProfileForm.tsx';
 
@@ -19,16 +25,18 @@ interface FamilyProfilesSectionProps {
   families: FamilyRecord[];
   activeFamilyId: string;
   members: FamilyMemberRecord[];
-  selectedMemberId: string | null;
+  selectedMemberIds: string[];
   onSelectFamily: (id: string) => void;
-  onSelectMember: (id: string | null) => void;
+  onToggleMember: (id: string) => void;
+  onSelectAllMembers: () => void;
+  onClearSelectedMembers: () => void;
   onDataChanged: () => Promise<void>;
 }
 
 /**
  * Manages household family groups and per-member health profiles (allergies, restrictions,
  * avoided foods, and nutrition targets) with quick-toggle chips and a privacy notice.
- * Depends on `families`, `members`, and `selectedMemberId` from `App.tsx`, plus family/member APIs.
+ * Depends on `families`, `members`, and `selectedMemberIds` from `App.tsx`, plus family/member APIs.
  *
  * @param props - Family list, active family/member IDs, and state refresh/selection callbacks.
  * @returns JSX element for the Family Health Profiles screen.
@@ -37,9 +45,11 @@ export function FamilyProfilesSection({
   families,
   activeFamilyId,
   members,
-  selectedMemberId,
+  selectedMemberIds,
   onSelectFamily,
-  onSelectMember,
+  onToggleMember,
+  onSelectAllMembers,
+  onClearSelectedMembers,
   onDataChanged,
 }: FamilyProfilesSectionProps) {
   const [newFamilyName, setNewFamilyName] = useState('');
@@ -47,6 +57,32 @@ export function FamilyProfilesSection({
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formValues, setFormValues] = useState<MemberFormValues>(EMPTY_MEMBER_FORM);
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const initialFormValuesRef = useRef<MemberFormValues>(EMPTY_MEMBER_FORM);
+  const [conditionsCatalog, setConditionsCatalog] = useState<HealthConditionRecord[]>([]);
+  const [loadingConditions, setLoadingConditions] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingConditions(true);
+    api
+      .listConditions()
+      .then((res) => {
+        if (active && Array.isArray(res.conditions)) {
+          setConditionsCatalog(res.conditions);
+        }
+      })
+      .catch(() => {
+        // Leave catalog empty on failure so manual profile editing still works cleanly.
+      })
+      .finally(() => {
+        if (active) setLoadingConditions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,33 +91,72 @@ export function FamilyProfilesSection({
   const [deletingMember, setDeletingMember] = useState(false);
 
   /**
-   * Clears the member creation/editing form back to empty defaults.
+   * Clears the member creation/editing form back to empty defaults and closes the slide-over panel.
    *
    * @returns Nothing.
    */
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setEditingId(null);
     setFormValues(EMPTY_MEMBER_FORM);
+    initialFormValuesRef.current = EMPTY_MEMBER_FORM;
+    setConfirmDiscardOpen(false);
+    setIsFormOpen(false);
+  }, []);
+
+  /**
+   * Requests closing the slide-over panel, prompting for confirmation if the user has unsaved edits.
+   *
+   * @returns Nothing.
+   */
+  const requestCloseForm = useCallback(() => {
+    const dirty = JSON.stringify(formValues) !== JSON.stringify(initialFormValuesRef.current);
+    if (dirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    resetForm();
+  }, [formValues, resetForm]);
+
+  /**
+   * Opens the slide-over panel initialized for adding a brand-new family member.
+   *
+   * @returns Nothing.
+   */
+  const openAddForm = () => {
+    setEditingId(null);
+    setFormValues(EMPTY_MEMBER_FORM);
+    initialFormValuesRef.current = EMPTY_MEMBER_FORM;
+    setError(null);
+    setNotice(null);
+    setConfirmDiscardOpen(false);
+    setIsFormOpen(true);
   };
 
   /**
-   * Loads an existing family member's saved profile fields into the editor form.
+   * Loads an existing family member's saved profile fields into the editor form and opens the panel.
    *
    * @param m - Family member record selected for editing.
    * @returns Nothing.
    */
   const startEdit = (m: FamilyMemberRecord) => {
-    setEditingId(m.id);
-    setFormValues({
+    const initial: MemberFormValues = {
       name: m.name,
       age: m.age !== null ? String(m.age) : '',
       allergies: m.allergies.join(', '),
       dietaryRestrictions: m.dietaryRestrictions.join(', '),
       foodsToAvoid: m.foodsToAvoid.join(', '),
       nutritionalPreferences: m.nutritionalPreferences.join(', '),
-    });
+      conditions: Array.isArray(m.conditions) ? m.conditions : [],
+      autoAdded: m.autoAdded && typeof m.autoAdded === 'object' ? m.autoAdded : {},
+      notes: typeof m.notes === 'string' ? m.notes : '',
+    };
+    setEditingId(m.id);
+    setFormValues(initial);
+    initialFormValuesRef.current = initial;
     setError(null);
     setNotice(null);
+    setConfirmDiscardOpen(false);
+    setIsFormOpen(true);
   };
 
   /**
@@ -139,6 +214,9 @@ export function FamilyProfilesSection({
         dietaryRestrictions: parseCommaList(formValues.dietaryRestrictions),
         foodsToAvoid: parseCommaList(formValues.foodsToAvoid),
         nutritionalPreferences: parseCommaList(formValues.nutritionalPreferences),
+        conditions: formValues.conditions,
+        autoAdded: formValues.autoAdded,
+        notes: formValues.notes.trim().slice(0, 300),
       };
 
       if (editingId) {
@@ -146,7 +224,7 @@ export function FamilyProfilesSection({
         setNotice(`Updated profile for ${payload.name}.`);
       } else {
         const { member } = await api.createMember({ familyId: activeFamilyId, ...payload });
-        if (!selectedMemberId) onSelectMember(member.id);
+        if (selectedMemberIds.length === 0) onToggleMember(member.id);
         setNotice(`Added family member ${member.name}.`);
       }
 
@@ -170,8 +248,8 @@ export function FamilyProfilesSection({
     setDeletingMember(true);
     try {
       await api.deleteMember(member.id);
-      if (selectedMemberId === member.id) {
-        onSelectMember(null);
+      if (selectedMemberIds.includes(member.id)) {
+        onToggleMember(member.id);
       }
       if (editingId === member.id) resetForm();
       setPendingDeleteMember(null);
@@ -246,7 +324,7 @@ export function FamilyProfilesSection({
         </form>
       </div>
 
-      {error && (
+      {error && !isFormOpen && (
         <div role="alert" className="p-3.5 rounded-xl bg-[var(--color-danger-50)] border border-[var(--color-danger-200)] text-xs text-[var(--color-danger-700)]">
           {error}
         </div>
@@ -257,59 +335,140 @@ export function FamilyProfilesSection({
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 space-y-4">
-          <div className="flex items-center justify-between">
+      {/* Full-width Members Section */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <h2 className="font-display text-base font-bold text-[var(--color-surface-900)]">
               Members ({members.length})
             </h2>
-            {selectedMemberId && (
-              <button
-                type="button"
-                onClick={() => onSelectMember(null)}
-                className="text-xs font-medium text-[var(--color-surface-500)] hover:text-[var(--color-surface-900)] cursor-pointer"
-              >
-                Clear Active Selection
-              </button>
+            {members.length > 0 && (
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  disabled={selectedMemberIds.length === members.length}
+                  onClick={onSelectAllMembers}
+                  className="font-semibold text-[var(--color-primary-700)] hover:underline disabled:opacity-40 disabled:no-underline cursor-pointer"
+                >
+                  Select all
+                </button>
+                {selectedMemberIds.length > 0 && (
+                  <>
+                    <span className="text-[var(--color-surface-300)]" aria-hidden="true">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onClearSelectedMembers}
+                      className="font-medium text-[var(--color-surface-500)] hover:text-[var(--color-surface-900)] cursor-pointer"
+                    >
+                      Clear selection ({selectedMemberIds.length})
+                    </button>
+                  </>
+                )}
+              </div>
             )}
           </div>
 
-          {members.length === 0 ? (
-            <div className="card p-8 text-center space-y-2.5">
-              <div className="w-12 h-12 rounded-2xl bg-[var(--color-surface-100)] text-[var(--color-surface-500)] flex items-center justify-center mx-auto">
-                <Users className="w-6 h-6" strokeWidth={1.6} />
-              </div>
-              <p className="text-sm font-semibold text-[var(--color-surface-900)]">No family members in this group yet</p>
-              <p className="text-xs text-[var(--color-surface-500)]">
-                Use the form on the right to add your first member profile (e.g., with Peanut allergy or Lactose intolerance).
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3.5">
-              {members.map((m, idx) => (
-                <MemberProfileCard
-                  key={m.id}
-                  member={m}
-                  index={idx}
-                  isSelected={m.id === selectedMemberId}
-                  onToggleSelect={() => onSelectMember(m.id === selectedMemberId ? null : m.id)}
-                  onEdit={() => startEdit(m)}
-                  onRequestDelete={() => setPendingDeleteMember(m)}
-                />
-              ))}
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={openAddForm}
+            className="btn-primary text-xs py-2 px-4"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Add family member</span>
+          </button>
         </div>
 
+        {members.length === 0 ? (
+          <div className="card p-8 sm:p-10 text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-[var(--color-surface-100)] text-[var(--color-surface-500)] flex items-center justify-center mx-auto">
+              <Users className="w-6 h-6" strokeWidth={1.6} />
+            </div>
+            <p className="text-sm font-semibold text-[var(--color-surface-900)]">No family members in this group yet</p>
+            <p className="text-xs text-[var(--color-surface-500)] max-w-md mx-auto">
+              Add your first member profile with allergies, health conditions, or dietary preferences to screen scanned foods automatically.
+            </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={openAddForm}
+                className="btn-primary text-xs py-2.5 px-5"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Add family member</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
+            {members.map((m, idx) => (
+              <MemberProfileCard
+                key={m.id}
+                member={m}
+                index={idx}
+                isSelected={selectedMemberIds.includes(m.id)}
+                conditionsCatalog={conditionsCatalog}
+                onToggleSelect={() => onToggleMember(m.id)}
+                onEdit={() => startEdit(m)}
+                onRequestDelete={() => setPendingDeleteMember(m)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Portaled Slide-over Add & Edit Form with Sticky Header & Sticky Footer */}
+      <MemberFormDrawer
+        open={isFormOpen}
+        title={editingId ? `Edit ${formValues.name.trim() || 'family member'}` : 'Add family member'}
+        disabled={saving}
+        onClose={requestCloseForm}
+        footer={
+          <div className="flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={requestCloseForm}
+              disabled={saving}
+              className="btn-secondary text-xs py-2 px-4"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="member-profile-drawer-form"
+              disabled={saving}
+              className="btn-primary text-xs py-2 px-5"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>{saving ? 'Saving...' : editingId ? 'Save member' : 'Add family member'}</span>
+            </button>
+          </div>
+        }
+      >
         <MemberProfileForm
+          formId="member-profile-drawer-form"
           editingId={editingId}
           values={formValues}
           saving={saving}
+          error={isFormOpen ? error : null}
+          conditionsCatalog={conditionsCatalog}
+          loadingConditions={loadingConditions}
           onChange={setFormValues}
-          onCancelEdit={resetForm}
+          onCancelEdit={requestCloseForm}
           onSubmit={(e) => void handleSaveMember(e)}
         />
-      </div>
+      </MemberFormDrawer>
+
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        title="Discard unsaved changes?"
+        description="You have unsaved edits to this family member profile. Discard them and close?"
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        onCancel={() => setConfirmDiscardOpen(false)}
+        onConfirm={resetForm}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingDeleteMember)}

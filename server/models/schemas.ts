@@ -59,6 +59,9 @@ export interface IFamilyMemberDoc extends Document {
   dietaryRestrictions: string[];
   foodsToAvoid: string[];
   nutritionalPreferences: string[];
+  conditions?: string[];
+  autoAdded?: Record<string, string[]>;
+  notes?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -73,6 +76,9 @@ const FamilyMemberSchema = new Schema<IFamilyMemberDoc>(
     dietaryRestrictions: { type: [String], default: [] },
     foodsToAvoid: { type: [String], default: [] },
     nutritionalPreferences: { type: [String], default: [] },
+    conditions: { type: [String], default: [] },
+    autoAdded: { type: Schema.Types.Mixed, default: {} },
+    notes: { type: String, default: '', trim: true, maxlength: 300 },
   },
   { timestamps: true }
 );

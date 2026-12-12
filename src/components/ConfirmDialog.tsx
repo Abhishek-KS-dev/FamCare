@@ -5,6 +5,7 @@
  */
 import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -46,10 +47,10 @@ export function ConfirmDialog({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [open, loading, onCancel]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
       <div
         aria-hidden="true"
         className="fixed inset-0 bg-[var(--color-surface-900)]/40 backdrop-blur-xs"
@@ -59,6 +60,7 @@ export function ConfirmDialog({
       />
       <div
         role="dialog"
+        data-confirm-modal="true"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-desc"
@@ -105,6 +107,7 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

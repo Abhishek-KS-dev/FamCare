@@ -26,7 +26,7 @@ import { AGENT_SYSTEM_INSTRUCTION } from './systemPrompt.ts';
 import { AGENT_TOOL_DECLARATIONS } from './toolDeclarations.ts';
 import { executeAgentTool } from './toolExecutor.ts';
 import { evaluateBudgetWatch } from './proactivity.ts';
-import type { AgentExecutionState, RunAgentAnalysisInput } from './types.ts';
+import { getSelectedMembers, type AgentExecutionState, type RunAgentAnalysisInput } from './types.ts';
 import {
   accumulateUsage,
   buildDefaultPlan,
@@ -49,6 +49,8 @@ async function enforceSafetyPolicyGuard(
   state: AgentExecutionState,
   reasons: { ingredients: string; nutrition: string; family: string }
 ): Promise<void> {
+  const selectedMembers = getSelectedMembers(input);
+
   if (input.taskType === 'compare_products' && state.comparisonDrafts.length >= 2) {
     for (let i = 0; i < state.comparisonDrafts.length; i++) {
       const draft = state.comparisonDrafts[i];
@@ -68,7 +70,10 @@ async function enforceSafetyPolicyGuard(
           state
         );
       }
-      if (input.familyMember && !draft.familyCompatibility) {
+      if (
+        selectedMembers.length > 0 &&
+        (!draft.familyCompatibility || (draft.memberCompatibility?.length ?? 0) !== selectedMembers.length)
+      ) {
         await executeAgentTool(
           'check_family_compatibility',
           { productIndex: i, reason: `${reasons.family} (item ${i + 1})` },
@@ -106,7 +111,10 @@ async function enforceSafetyPolicyGuard(
       state
     );
   }
-  if (input.familyMember && !state.familyCompatibility) {
+  if (
+    selectedMembers.length > 0 &&
+    (!state.familyCompatibility || (state.memberCompatibility?.length ?? 0) !== selectedMembers.length)
+  ) {
     await executeAgentTool(
       'check_family_compatibility',
       { reason: reasons.family },
@@ -126,6 +134,7 @@ async function enforceSafetyPolicyGuard(
  * @returns Complete `AgentAnalysisReport` including safety findings, warnings, and tool trace.
  */
 export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Promise<AgentAnalysisReport> {
+  const selectedMembers = getSelectedMembers(input);
   const comparisonDrafts =
     input.taskType === 'compare_products' && Array.isArray(input.comparisonProducts)
       ? input.comparisonProducts.map((p) => ({
@@ -133,6 +142,8 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
           ingredientAnalysis: null,
           nutritionalAnalysis: null,
           familyCompatibility: null,
+          memberCompatibility: [],
+          groupSummary: null,
         }))
       : [];
 
@@ -142,10 +153,14 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
     ingredientAnalysis: null,
     nutritionalAnalysis: null,
     familyCompatibility: null,
+    memberCompatibility: [],
+    groupSummary: null,
     alternatives: null,
     comparisonDrafts,
     comparisonItems: [],
     keyDifferences: [],
+    comparisonWinnerIndex: null,
+    comparisonWinnerReason: null,
     pendingActions: [],
     stats: {
       turnsUsed: 0,
@@ -185,8 +200,14 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
               missingFields: input.providedProduct.missingFields,
             }
           : null,
-        hasSelectedFamilyMember: Boolean(input.familyMember),
-        memberRef: input.familyMember ? 'authorized_selected_member' : null,
+        hasSelectedFamilyMember: selectedMembers.length > 0,
+        selectedMemberCount: selectedMembers.length,
+        memberRef:
+          selectedMembers.length > 1
+            ? 'authorized_selected_members'
+            : selectedMembers.length === 1
+              ? 'authorized_selected_member'
+              : null,
         hasHouseholdContext: Boolean(input.userId && input.familyId),
         hasLabelImage: Boolean(input.labelImage && input.labelImage.imageBase64),
         comparisonProductCount: comparisonDrafts.length,
@@ -422,7 +443,7 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
       if (state.reflections.length === 0) {
         state.reflections = buildDeterministicReflections(state);
       }
-      agentSummary = buildDeterministicSummary(state, Boolean(input.familyMember));
+      agentSummary = buildDeterministicSummary(state, selectedMembers.length > 0);
     }
   } else {
     geminiUnavailableReason =
@@ -432,7 +453,7 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
     if (state.reflections.length === 0) {
       state.reflections = buildDeterministicReflections(state);
     }
-    agentSummary = buildDeterministicSummary(state, Boolean(input.familyMember));
+    agentSummary = buildDeterministicSummary(state, selectedMembers.length > 0);
   }
 
   // Proactive budget-watch check when household context is present (never blocks analysis on error).
@@ -452,7 +473,7 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
   const { finalSummary, verification } = await verifyAgentSummary(
     agentSummary,
     state,
-    Boolean(input.familyMember),
+    selectedMembers.length > 0,
     orchestrationMode === 'gemini_agent' ? remainingForVerifierMs : 0,
     input.aiClient
   );
@@ -491,6 +512,8 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
     ingredientAnalysis: state.ingredientAnalysis,
     nutritionalAnalysis: state.nutritionalAnalysis,
     familyCompatibility: state.familyCompatibility,
+    memberCompatibility: state.memberCompatibility,
+    groupSummary: state.groupSummary,
     alternatives: state.alternatives,
     comparisonItems: input.taskType === 'compare_products' ? state.comparisonItems : undefined,
     keyDifferences: input.taskType === 'compare_products' ? state.keyDifferences : undefined,
@@ -530,24 +553,69 @@ export async function runFoodIntelligenceAgent(input: RunAgentAnalysisInput): Pr
  */
 export async function runFoodComparisonAgent(
   products: ProductData[],
-  familyMember: FamilyMemberRecord | null,
+  familyMemberOrMembers: FamilyMemberRecord | FamilyMemberRecord[] | null,
   context?: { userId?: string | null; familyId?: string | null }
 ): Promise<AgentComparisonReport> {
+  const members = Array.isArray(familyMemberOrMembers)
+    ? familyMemberOrMembers
+    : familyMemberOrMembers
+      ? [familyMemberOrMembers]
+      : [];
+
   const report = await runFoodIntelligenceAgent({
     taskType: 'compare_products',
     comparisonProducts: products,
-    familyMember,
+    familyMember: members[0] ?? null,
+    familyMembers: members,
     userId: context?.userId ?? null,
     familyId: context?.familyId ?? null,
   });
+
+  const items = report.comparisonItems ?? [];
+  // Compute winner deterministically if comparison items exist
+  const nutriGradeRank: Record<string, number> = { A: 5, B: 4, C: 3, D: 2, E: 1 };
+  let winnerIndex: number | null = items.length >= 2 ? 0 : null;
+  let winnerReason: string | null = null;
+  if (items.length >= 2 && winnerIndex !== null) {
+    const score = (it: (typeof items)[number]) => ({
+      conflicts: it.groupSummary?.conflictCount ?? (it.familyCompatibility?.status === 'CONFLICT' ? 1 : 0),
+      cautions:
+        it.groupSummary?.cautionCount ?? (it.familyCompatibility?.status === 'CAUTION_INCOMPLETE_DATA' ? 1 : 0),
+      grade: it.product.nutriScore ? (nutriGradeRank[it.product.nutriScore] ?? 0) : 0,
+      concerns: it.nutritionalAnalysis.concerns.length,
+    });
+    let best = score(items[0]);
+    for (let i = 1; i < items.length; i++) {
+      const c = score(items[i]);
+      if (
+        c.conflicts < best.conflicts ||
+        (c.conflicts === best.conflicts &&
+          (c.cautions < best.cautions ||
+            (c.cautions === best.cautions &&
+              (c.grade > best.grade || (c.grade === best.grade && c.concerns < best.concerns)))))
+      ) {
+        best = c;
+        winnerIndex = i;
+      }
+    }
+    const wProd = items[winnerIndex].product;
+    winnerReason =
+      members.length > 0
+        ? `Best overall: ${wProd.name} (${best.conflicts} of ${members.length} member conflict(s), ${best.concerns} nutrition concern(s)).`
+        : `Best nutrition profile: ${wProd.name} (${best.concerns} nutrition concern(s)).`;
+  }
 
   return {
     orchestrationMode: report.orchestrationMode,
     modelUsed: report.modelUsed,
     geminiUnavailableReason: report.geminiUnavailableReason,
-    memberId: familyMember?.id ?? null,
-    memberName: familyMember?.name ?? null,
-    items: report.comparisonItems ?? [],
+    memberId: members[0]?.id ?? null,
+    memberName: members.length > 1 ? members.map((m) => m.name).join(', ') : (members[0]?.name ?? null),
+    memberIds: members.map((m) => m.id),
+    memberNames: members.map((m) => m.name),
+    winnerIndex,
+    winnerReason,
+    items,
     keyDifferences: report.keyDifferences ?? [],
     plan: report.plan,
     reflections: report.reflections,
@@ -580,6 +648,8 @@ export async function runOcrLabelExtractionAgent(input: {
     ingredientAnalysis: null,
     nutritionalAnalysis: null,
     familyCompatibility: null,
+    memberCompatibility: [],
+    groupSummary: null,
     alternatives: null,
     comparisonDrafts: [],
     comparisonItems: [],

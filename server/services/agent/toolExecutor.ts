@@ -14,17 +14,20 @@ import type {
 } from '../../types.ts';
 import { evaluateBudgetWatch } from './proactivity.ts';
 import { computeMissingFields } from '../../utils/productPayload.ts';
+import { findAndEvaluateAlternatives } from '../alternativeSearch.ts';
 import {
   analyzeIngredientsAndAllergens,
   analyzeNutrition,
   checkFamilyCompatibilityDeterministic,
+  checkMultiMemberCompatibilityDeterministic,
   deriveAlternativeSearchTerms,
-  evaluateAlternativeCandidates,
+  pickWorstCompatibilityResult,
+  summarizeGroupCompatibility,
 } from '../deterministicRules.ts';
 import { searchIFCT } from '../ifct.ts';
 import { buildProductFromOcrExtraction, extractLabelFromImage } from '../ocrVision.ts';
 import { fetchProductByBarcode, searchOpenFoodFactsProducts } from '../openFoodFacts.ts';
-import type { AgentExecutionState, RunAgentAnalysisInput } from './types.ts';
+import { getSelectedMembers, type AgentExecutionState, type RunAgentAnalysisInput } from './types.ts';
 
 /**
  * Resolves the target product for analysis/screening tools: when `taskType === 'compare_products'`
@@ -263,6 +266,8 @@ export async function executeAgentTool(
       state.ingredientAnalysis = null;
       state.nutritionalAnalysis = null;
       state.familyCompatibility = null;
+      state.memberCompatibility = [];
+      state.groupSummary = null;
       state.alternatives = null;
     }
 
@@ -306,6 +311,8 @@ export async function executeAgentTool(
       state.ingredientAnalysis = null;
       state.nutritionalAnalysis = null;
       state.familyCompatibility = null;
+      state.memberCompatibility = [];
+      state.groupSummary = null;
       state.alternatives = null;
       if (results[0].item.dataset === 'ifct_2017') {
         state.ifctMatchNote = `Matched from IFCT 2017 ("${results[0].item.name}", raw, per 100 g edible portion).`;
@@ -556,36 +563,76 @@ export async function executeAgentTool(
       recordLog('error', {}, out);
       return out;
     }
-    if (!input.familyMember) {
+    const members = getSelectedMembers(input);
+    if (members.length === 0) {
       const out = { checked: false, message: 'No family member selected for this analysis.' };
       recordLog('warning', { memberSelected: false }, out);
       return out;
     }
 
-    // Runs 100% deterministically on backend.
-    // PRIVACY BARRIER: Return ONLY anonymized status/categories to Gemini—never send member name, age, or profile items.
-    const fullResult = checkFamilyCompatibilityDeterministic(product, input.familyMember);
+    // Runs 100% deterministically on backend in bounded parallel batches (4 members at a time).
+    // PRIVACY BARRIER: Return ONLY anonymized aggregate counts and opaque member_N refs to Gemini.
+    const batchResults: ReturnType<typeof checkFamilyCompatibilityDeterministic>[] = [];
+    for (let i = 0; i < members.length; i += 4) {
+      const chunk = members.slice(i, i + 4);
+      const chunkOut = await Promise.all(
+        chunk.map(async (member) => checkFamilyCompatibilityDeterministic(product, member))
+      );
+      batchResults.push(...chunkOut);
+    }
+
+    const severityOrder: Record<string, number> = {
+      CONFLICT: 0,
+      CAUTION_INCOMPLETE_DATA: 1,
+      NO_KNOWN_CONFLICTS_FOUND: 2,
+    };
+    const memberCompatibility = [...batchResults].sort(
+      (a, b) => (severityOrder[a.status] ?? 2) - (severityOrder[b.status] ?? 2)
+    );
+    const groupSummary = summarizeGroupCompatibility(memberCompatibility)!;
+    const worstResult = pickWorstCompatibilityResult(memberCompatibility)!;
+
     if (comparisonIndex !== null && state.comparisonDrafts[comparisonIndex]) {
-      state.comparisonDrafts[comparisonIndex].familyCompatibility = fullResult;
+      state.comparisonDrafts[comparisonIndex].familyCompatibility = worstResult;
+      state.comparisonDrafts[comparisonIndex].memberCompatibility = memberCompatibility;
+      state.comparisonDrafts[comparisonIndex].groupSummary = groupSummary;
     } else {
-      state.familyCompatibility = fullResult;
+      state.familyCompatibility = worstResult;
+      state.memberCompatibility = memberCompatibility;
+      state.groupSummary = groupSummary;
     }
 
     const anonymizedForGemini = {
       checked: true,
       productIndex: comparisonIndex,
       productName: product.name,
-      status: fullResult.status,
-      compatible: fullResult.compatible,
-      conflictCount: fullResult.conflicts.length,
-      conflictTypes: Array.from(new Set(fullResult.conflicts.map((c) => c.type))),
+      totalMembersChecked: members.length,
+      summaryText:
+        members.length === 1
+          ? `1 member checked: ${worstResult.status}`
+          : `${groupSummary.conflictCount} of ${members.length} members have conflicts (${groupSummary.cautionCount} caution, ${groupSummary.clearCount} clear)`,
+      status: worstResult.status,
+      compatible: groupSummary.conflictCount === 0 && Boolean(product.ingredientsText),
+      conflictCount: groupSummary.conflictCount,
+      cautionCount: groupSummary.cautionCount,
+      clearCount: groupSummary.clearCount,
+      memberStatuses: memberCompatibility.map((res, idx) => ({
+        memberRef: `member_${idx + 1}`,
+        status: res.status,
+        conflictCount: res.conflicts.length,
+        conflictTypes: Array.from(new Set(res.conflicts.map((c) => c.type))),
+      })),
       incompleteIngredientWarning: !product.ingredientsText,
-      shouldSearchAlternatives: comparisonIndex === null && fullResult.status === 'CONFLICT',
+      shouldSearchAlternatives: comparisonIndex === null && worstResult.status === 'CONFLICT',
     };
 
     recordLog(
-      fullResult.status === 'CONFLICT' ? 'warning' : 'success',
-      { memberRef: 'authorized_selected_member', comparisonIndex },
+      worstResult.status === 'CONFLICT' ? 'warning' : 'success',
+      {
+        memberRef: members.length > 1 ? 'authorized_selected_members' : 'authorized_selected_member',
+        memberCount: members.length,
+        comparisonIndex,
+      },
       anonymizedForGemini
     );
     return anonymizedForGemini;
@@ -599,13 +646,54 @@ export async function executeAgentTool(
       return out;
     }
 
+    const selectedMembers = getSelectedMembers(input);
     const finalizedItems: ProductComparisonItem[] = drafts.map((d) => ({
       product: d.product,
       ingredientAnalysis: d.ingredientAnalysis ?? analyzeIngredientsAndAllergens(d.product),
       nutritionalAnalysis: d.nutritionalAnalysis ?? analyzeNutrition(d.product),
       familyCompatibility: d.familyCompatibility,
+      memberCompatibility: d.memberCompatibility ?? (d.familyCompatibility ? [d.familyCompatibility] : []),
+      groupSummary: d.groupSummary ?? null,
     }));
     state.comparisonItems = finalizedItems;
+
+    // Determine overall winner: fewest member conflicts, then fewer cautions, then best nutrition/Nutri-Score.
+    const nutriGradeRank: Record<string, number> = { A: 5, B: 4, C: 3, D: 2, E: 1 };
+    let winnerIndex = 0;
+    const scoreItem = (it: ProductComparisonItem) => {
+      const conflictCount =
+        it.groupSummary?.conflictCount ?? (it.familyCompatibility?.status === 'CONFLICT' ? 1 : 0);
+      const cautionCount =
+        it.groupSummary?.cautionCount ??
+        (it.familyCompatibility?.status === 'CAUTION_INCOMPLETE_DATA' ? 1 : 0);
+      const gradeScore = it.product.nutriScore ? (nutriGradeRank[it.product.nutriScore] ?? 0) : 0;
+      const concernsPenalty = it.nutritionalAnalysis.concerns.length;
+      return { conflictCount, cautionCount, gradeScore, concernsPenalty };
+    };
+
+    let bestScore = scoreItem(finalizedItems[0]);
+    for (let i = 1; i < finalizedItems.length; i++) {
+      const cand = scoreItem(finalizedItems[i]);
+      const better =
+        cand.conflictCount < bestScore.conflictCount ||
+        (cand.conflictCount === bestScore.conflictCount &&
+          (cand.cautionCount < bestScore.cautionCount ||
+            (cand.cautionCount === bestScore.cautionCount &&
+              (cand.gradeScore > bestScore.gradeScore ||
+                (cand.gradeScore === bestScore.gradeScore &&
+                  cand.concernsPenalty < bestScore.concernsPenalty)))));
+      if (better) {
+        bestScore = cand;
+        winnerIndex = i;
+      }
+    }
+
+    const winnerProduct = finalizedItems[winnerIndex].product;
+    state.comparisonWinnerIndex = winnerIndex;
+    state.comparisonWinnerReason =
+      selectedMembers.length > 0
+        ? `Best overall match: ${winnerProduct.name} (${bestScore.conflictCount} of ${selectedMembers.length} member conflict(s), ${finalizedItems[winnerIndex].nutritionalAnalysis.concerns.length} nutrition concern(s)).`
+        : `Best overall nutrition profile: ${winnerProduct.name} (${finalizedItems[winnerIndex].nutritionalAnalysis.concerns.length} nutrition concern(s)).`;
 
     const keyDifferences: string[] = [];
     const compareMetric = (
@@ -637,12 +725,14 @@ export async function executeAgentTool(
     compareMetric('sodium', 'g/100g', (p) => p.nutriments.sodium, true);
     compareMetric('entered price', '', (p) => p.userPrice ?? null, true);
 
-    if (input.familyMember) {
+    if (selectedMembers.length > 0) {
       const conflicting = finalizedItems.filter((i) => i.familyCompatibility?.status === 'CONFLICT');
       const clear = finalizedItems.filter((i) => i.familyCompatibility?.status === 'NO_KNOWN_CONFLICTS_FOUND');
       if (conflicting.length > 0) {
         keyDifferences.push(
-          `${conflicting.map((c) => c.product.name).join(', ')} flagged compatibility conflict(s) for ${input.familyMember.name}.`
+          selectedMembers.length > 1
+            ? `${conflicting.map((c) => c.product.name).join(', ')} flagged compatibility conflict(s) across ${selectedMembers.length} screened members.`
+            : `${conflicting.map((c) => c.product.name).join(', ')} flagged compatibility conflict(s) for the selected member.`
         );
       }
       if (clear.length > 0 && conflicting.length > 0) {
@@ -654,9 +744,10 @@ export async function executeAgentTool(
 
     state.keyDifferences = keyDifferences;
 
-    // Privacy invariant: strip member name before returning differences to Gemini.
+    // Privacy invariant: strip member names before returning differences to Gemini.
     const anonymizedDiffs = {
       itemCount: finalizedItems.length,
+      winnerIndex,
       keyDifferencesCount: keyDifferences.length,
       itemsDigest: finalizedItems.map((it) => ({
         name: it.product.name,
@@ -668,62 +759,62 @@ export async function executeAgentTool(
         sodium: it.product.nutriments.sodium,
         userPrice: it.product.userPrice ?? null,
         compatibilityStatus: it.familyCompatibility?.status ?? 'not_checked',
-        conflictCount: it.familyCompatibility?.conflicts.length ?? 0,
+        conflictMemberCount: it.groupSummary?.conflictCount ?? (it.familyCompatibility?.status === 'CONFLICT' ? 1 : 0),
       })),
     };
-    recordLog('success', { itemCount: finalizedItems.length }, anonymizedDiffs);
+    recordLog('success', { itemCount: finalizedItems.length, winnerIndex }, anonymizedDiffs);
     return anonymizedDiffs;
   }
 
   if (toolName === 'recommend_alternatives') {
-    if (input.taskType === 'manual_analysis' && !input.requestAlternatives) {
-      const out = {
-        deferred: true,
-        message: 'Alternatives are loaded separately by the app after this report. Do not retry.',
-      };
-      recordLog('success', { deferred: true }, out);
-      return out;
-    }
     if (!state.product) {
-      const out = { error: 'No base product loaded to search alternatives.' };
-      recordLog('error', {}, out);
-      return out;
-    }
-    const query =
-      typeof args.searchQuery === 'string' && args.searchQuery.trim().length >= 2
-        ? args.searchQuery.trim()
-        : deriveAlternativeSearchTerms(state.product);
-
-    const searchRes = await searchOpenFoodFactsProducts(query, {
-      categoryTag: state.product.category,
-      pageSize: 22,
-    });
-
-    if (searchRes.error && searchRes.products.length === 0) {
-      const out = { queryUsed: query, foundCount: 0, error: searchRes.error };
-      recordLog('error', { query }, out);
+      const out = {
+        skipped: true,
+        message: 'Alternatives not searched: no base product loaded.',
+      };
+      recordLog('warning', {}, out);
       return out;
     }
 
-    const evaluated = evaluateAlternativeCandidates(
+    const customQuery = typeof args.searchQuery === 'string' ? args.searchQuery.trim() : '';
+    const derivedQuery = customQuery.length >= 2 ? customQuery : deriveAlternativeSearchTerms(state.product);
+    if (!derivedQuery || derivedQuery.trim().length < 2) {
+      const out = {
+        skipped: true,
+        message: 'Alternatives not searched: no search keywords could be derived.',
+      };
+      recordLog('warning', {}, out);
+      return out;
+    }
+
+    const selectedMembers = getSelectedMembers(input);
+    const { alternatives: evaluated, error } = await findAndEvaluateAlternatives(
       state.product,
-      searchRes.products,
-      input.familyMember,
-      searchRes.queryUsed
+      selectedMembers,
+      { customQuery: derivedQuery }
     );
     state.alternatives = evaluated;
+
+    if (error && evaluated.candidatesEvaluated === 0) {
+      const out = { queryUsed: evaluated.queryUsed, foundCount: 0, error };
+      recordLog('warning', { queryUsed: evaluated.queryUsed }, out);
+      return out;
+    }
 
     const anonymizedSummary = {
       queryUsed: evaluated.queryUsed,
       candidatesEvaluated: evaluated.candidatesEvaluated,
       excludedDueToConflict: evaluated.excludedDueToConflict,
+      excludedNotHealthier: evaluated.excludedNotHealthier,
       flaggedIncompleteIngredients: evaluated.flaggedIncompleteIngredients,
+      hasFullGroupMatch: evaluated.hasFullGroupMatch ?? true,
+      selectedMemberCount: evaluated.selectedMemberCount ?? selectedMembers.length,
       recommendedCount: evaluated.recommendations.length,
       topRecommendationNames: evaluated.recommendations.slice(0, 3).map((r) => r.name),
     };
     recordLog(
       evaluated.recommendations.length > 0 ? 'success' : 'warning',
-      { queryUsed: query },
+      { queryUsed: evaluated.queryUsed },
       anonymizedSummary
     );
     return anonymizedSummary;
@@ -814,6 +905,7 @@ export async function executeAgentTool(
         ? args.category.trim().slice(0, 120)
         : state.product?.category || 'Uncategorized';
 
+    const selectedMembers = getSelectedMembers(input);
     const payload: Record<string, unknown> = {
       productName,
       brand: state.product?.brand ?? null,
@@ -823,7 +915,8 @@ export async function executeAgentTool(
       quantity,
       unitPrice,
       nutriScore: state.product?.nutriScore ?? null,
-      familyMemberId: input.familyMember?.id ?? null,
+      familyMemberId: selectedMembers.length === 1 ? selectedMembers[0].id : null,
+      familyMemberName: selectedMembers.length > 1 ? 'Multiple members' : null,
     };
 
     // Constraint 3: NEVER write to db.purchases directly—create a confirmation-gated pending_action.

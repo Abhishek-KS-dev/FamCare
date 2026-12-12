@@ -209,6 +209,29 @@ function mapFamilyDoc(d: {
   };
 }
 
+function normalizeAutoAddedMap(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const entries = raw instanceof Map ? Array.from(raw.entries()) : Object.entries(raw as Record<string, unknown>);
+  const out: Record<string, string[]> = {};
+  for (const [key, val] of entries) {
+    if (typeof key !== 'string' || !key.trim() || !Array.isArray(val)) continue;
+    const cleanList = val.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    if (cleanList.length > 0) {
+      out[key] = cleanList;
+    }
+  }
+  return out;
+}
+
+function normalizeFamilyMemberRecord(m: FamilyMemberRecord): FamilyMemberRecord {
+  return {
+    ...m,
+    conditions: Array.isArray(m.conditions) ? m.conditions : [],
+    autoAdded: normalizeAutoAddedMap(m.autoAdded),
+    notes: typeof m.notes === 'string' ? m.notes : '',
+  };
+}
+
 function mapFamilyMemberDoc(d: {
   _id: unknown;
   familyId: unknown;
@@ -219,6 +242,9 @@ function mapFamilyMemberDoc(d: {
   dietaryRestrictions?: string[];
   foodsToAvoid?: string[];
   nutritionalPreferences?: string[];
+  conditions?: string[];
+  autoAdded?: unknown;
+  notes?: string;
   createdAt: Date;
   updatedAt: Date;
 }): FamilyMemberRecord {
@@ -232,6 +258,9 @@ function mapFamilyMemberDoc(d: {
     dietaryRestrictions: d.dietaryRestrictions ?? [],
     foodsToAvoid: d.foodsToAvoid ?? [],
     nutritionalPreferences: d.nutritionalPreferences ?? [],
+    conditions: Array.isArray(d.conditions) ? d.conditions : [],
+    autoAdded: normalizeAutoAddedMap(d.autoAdded),
+    notes: typeof d.notes === 'string' ? d.notes : '',
     createdAt: d.createdAt.toISOString(),
     updatedAt: d.updatedAt.toISOString(),
   };
@@ -692,9 +721,9 @@ export const db = {
         return docs.map(mapFamilyMemberDoc);
       }
       const data = readLocalFile();
-      return data.familyMembers.filter(
-        (m) => m.userId === userId && (!familyId || m.familyId === familyId)
-      );
+      return data.familyMembers
+        .filter((m) => m.userId === userId && (!familyId || m.familyId === familyId))
+        .map(normalizeFamilyMemberRecord);
     },
 
     /**
@@ -711,24 +740,31 @@ export const db = {
         return d ? mapFamilyMemberDoc(d) : null;
       }
       const data = readLocalFile();
-      return data.familyMembers.find((m) => m.id === id && m.userId === userId) ?? null;
+      const found = data.familyMembers.find((m) => m.id === id && m.userId === userId);
+      return found ? normalizeFamilyMemberRecord(found) : null;
     },
 
     /**
      * Creates a new family member health/dietary profile.
      *
-     * @param input - Member fields (`familyId`, `userId`, `name`, `age`, allergies, restrictions, preferences).
+     * @param input - Member fields (`familyId`, `userId`, `name`, `age`, allergies, restrictions, preferences, conditions, autoAdded, notes).
      * @returns Newly persisted `FamilyMemberRecord`.
      */
     async create(input: Omit<FamilyMemberRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<FamilyMemberRecord> {
+      const normalizedInput = {
+        ...input,
+        conditions: Array.isArray(input.conditions) ? input.conditions : [],
+        autoAdded: normalizeAutoAddedMap(input.autoAdded),
+        notes: typeof input.notes === 'string' ? input.notes : '',
+      };
       if (storageMode === 'mongodb') {
-        const d = await FamilyMemberModel.create(input);
+        const d = await FamilyMemberModel.create(normalizedInput);
         return mapFamilyMemberDoc(d);
       }
       const data = readLocalFile();
       const now = new Date().toISOString();
       const rec: FamilyMemberRecord = {
-        ...input,
+        ...normalizedInput,
         id: newObjectIdHex(),
         createdAt: now,
         updatedAt: now,
@@ -749,7 +785,21 @@ export const db = {
     async updateOwned(
       id: string,
       userId: string,
-      updates: Partial<Pick<FamilyMemberRecord, 'name' | 'age' | 'allergies' | 'dietaryRestrictions' | 'foodsToAvoid' | 'nutritionalPreferences' | 'familyId'>>
+      updates: Partial<
+        Pick<
+          FamilyMemberRecord,
+          | 'name'
+          | 'age'
+          | 'allergies'
+          | 'dietaryRestrictions'
+          | 'foodsToAvoid'
+          | 'nutritionalPreferences'
+          | 'conditions'
+          | 'autoAdded'
+          | 'notes'
+          | 'familyId'
+        >
+      >
     ): Promise<FamilyMemberRecord | null> {
       if (!isValidObjectId(id) || !isValidObjectId(userId)) return null;
       if (storageMode === 'mongodb') {
@@ -763,11 +813,11 @@ export const db = {
       const data = readLocalFile();
       const idx = data.familyMembers.findIndex((m) => m.id === id && m.userId === userId);
       if (idx === -1) return null;
-      data.familyMembers[idx] = {
+      data.familyMembers[idx] = normalizeFamilyMemberRecord({
         ...data.familyMembers[idx],
         ...updates,
         updatedAt: new Date().toISOString(),
-      };
+      });
       writeLocalFile(data);
       return data.familyMembers[idx];
     },

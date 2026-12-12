@@ -10,6 +10,8 @@ import type {
   AlternativeSearchResult,
   FamilyMemberRecord,
   FamilyRecord,
+  GroupCompatibilitySummary,
+  HealthConditionRecord,
   MonthlyBudgetRecord,
   PendingActionRecord,
   ProductData,
@@ -39,6 +41,8 @@ export type {
   FamilyCompatibilityResult,
   FamilyMemberRecord,
   FamilyRecord,
+  GroupCompatibilitySummary,
+  HealthConditionRecord,
   IngredientAnalysisResult,
   MonthlyBudgetRecord,
   NutrientObservation,
@@ -375,6 +379,16 @@ export const api = {
     }),
 
   /**
+   * Lists curated health condition definitions (`GET /api/conditions`), optionally filtered by search query.
+   * @param query - Optional English, Malayalam, or Manglish condition query.
+   * @returns Curated `{ conditions }` array.
+   */
+  listConditions: (query?: string) =>
+    apiRequest<{ conditions: HealthConditionRecord[] }>(
+      `/api/conditions${query ? `?q=${encodeURIComponent(query)}` : ''}`
+    ),
+
+  /**
    * Lists family member dietary profiles, optionally filtered to one family group.
    * @param familyId - Optional family group ID filter.
    * @returns Array of `FamilyMemberRecord` items.
@@ -386,7 +400,7 @@ export const api = {
 
   /**
    * Adds a new family member health/dietary profile.
-   * @param payload - Member name, age, allergies, dietary restrictions, avoided foods, and preferences.
+   * @param payload - Member name, age, allergies, dietary restrictions, avoided foods, preferences, conditions, autoAdded, and notes.
    * @returns Created `{ member }`.
    */
   createMember: (payload: {
@@ -397,6 +411,9 @@ export const api = {
     dietaryRestrictions: string[];
     foodsToAvoid: string[];
     nutritionalPreferences: string[];
+    conditions?: string[];
+    autoAdded?: Record<string, string[]>;
+    notes?: string;
   }) =>
     apiRequest<{ member: FamilyMemberRecord }>('/api/family-members', {
       method: 'POST',
@@ -406,7 +423,7 @@ export const api = {
   /**
    * Updates an existing family member profile.
    * @param id - Target member ID.
-   * @param payload - Updated dietary/allergy fields.
+   * @param payload - Updated dietary/allergy/condition fields.
    * @returns Updated `{ member }`.
    */
   updateMember: (
@@ -418,6 +435,9 @@ export const api = {
       dietaryRestrictions: string[];
       foodsToAvoid: string[];
       nutritionalPreferences: string[];
+      conditions?: string[];
+      autoAdded?: Record<string, string[]>;
+      notes?: string;
     }
   ) =>
     apiRequest<{ member: FamilyMemberRecord }>(`/api/family-members/${encodeURIComponent(id)}`, {
@@ -478,6 +498,21 @@ export const api = {
     }),
 
   /**
+   * Transcribes a recorded grocery-list audio clip via Gemini when browser speech recognition
+   * is unavailable or blocked (e.g., Brave).
+   */
+  transcribeVoice: (payload: {
+    audioBase64: string;
+    mimeType: string;
+    language: 'en-IN' | 'ml-IN';
+    durationSeconds?: number;
+  }) =>
+    apiRequest<{ transcript: string; language: 'en-IN' | 'ml-IN' }>('/api/voice/transcribe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  /**
    * Sends a downscaled package label image to Gemini Vision OCR extraction on the server.
    * @param payload - Base64-encoded image string and image MIME type.
    * @returns Structured `{ extraction }` with visible label text, per-100g nutrients, and confidence.
@@ -501,6 +536,8 @@ export const api = {
     barcode?: string;
     product?: Partial<ProductData>;
     familyMemberId?: string | null;
+    memberIds?: string[];
+    familyId?: string | null;
     requestAlternatives?: boolean;
     rawEntryText?: string | null;
   }) =>
@@ -511,13 +548,17 @@ export const api = {
 
   /**
    * Searches for healthier, allergy-safe Open Food Facts alternatives for a given product.
-   * @param payload - Base product, optional family member ID, and optional refined query.
+   * @param payload - Base product, optional family member IDs, and optional refined query.
    * @returns Ranked `{ alternatives, error }`.
    */
   getAlternatives: (payload: {
     product: ProductData;
     familyMemberId?: string | null;
+    memberIds?: string[];
+    familyId?: string | null;
     query?: string;
+    relaxHealthComparison?: boolean;
+    ignoreProfileFilters?: boolean;
   }) =>
     apiRequest<{ alternatives: AlternativeSearchResult; error: string | null }>('/api/agent/alternatives', {
       method: 'POST',
@@ -526,10 +567,15 @@ export const api = {
 
   /**
    * Compares 2 to 4 products side by side for nutrition, price, and family compatibility.
-   * @param payload - Array of products and optional family member ID.
+   * @param payload - Array of products and optional family member IDs.
    * @returns Side-by-side `{ comparison }` report.
    */
-  compareProducts: (payload: { products: ProductData[]; familyMemberId?: string | null }) =>
+  compareProducts: (payload: {
+    products: ProductData[];
+    familyMemberId?: string | null;
+    memberIds?: string[];
+    familyId?: string | null;
+  }) =>
     apiRequest<{ comparison: AgentComparisonReport }>('/api/agent/compare', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -545,6 +591,7 @@ export const api = {
     history?: AgentChatMessage[];
     product?: Partial<ProductData> | null;
     familyMemberId?: string | null;
+    memberIds?: string[];
     familyId?: string | null;
     requestAlternatives?: boolean;
   }) =>
@@ -616,6 +663,7 @@ export const api = {
   createPurchase: (payload: {
     familyId: string;
     familyMemberId?: string | null;
+    familyMemberName?: string | null;
     barcode?: string | null;
     productName: string;
     brand?: string | null;

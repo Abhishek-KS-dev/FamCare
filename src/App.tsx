@@ -5,8 +5,6 @@
  * drawer, and bottom tab bar), and shared food-analysis/comparison state.
  */
 import {
-  Check,
-  ChevronDown,
   ChevronRight,
   ClipboardCheck,
   FileSearch,
@@ -21,15 +19,23 @@ import {
   Settings,
   ShoppingBag,
   Sparkles,
-  UserRound,
   Users,
   Utensils,
   Wallet,
   X,
 } from 'lucide-react';
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState, type ComponentType } from 'react';
 import { AuthScreen } from './components/AuthScreen.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { HeaderMemberSelector } from './components/HeaderMemberSelector.tsx';
 import type { NavSection } from './components/OverviewSection.tsx';
+import {
+  clearMemberSelection,
+  loadPersistedMemberIds,
+  savePersistedMemberIds,
+  selectAllMembers,
+  toggleMemberSelection,
+} from './utils/memberSelection.ts';
 import {
   api,
   setAuthToken,
@@ -158,14 +164,12 @@ export default function App() {
 
   // Shell-only UI states
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
-  const memberDropdownRef = useRef<HTMLDivElement | null>(null);
 
   // Household data
   const [families, setFamilies] = useState<FamilyRecord[]>([]);
   const [activeFamilyId, setActiveFamilyId] = useState<string>('');
   const [members, setMembers] = useState<FamilyMemberRecord[]>([]);
-  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [budgetMonth, setBudgetMonth] = useState<string>(currentMonthKey());
   const [budgetSummary, setBudgetSummary] = useState<BudgetSummaryResponse | null>(null);
@@ -186,27 +190,6 @@ export default function App() {
       });
   }, []);
 
-  // Close member selector dropdown on outside click or Escape key
-  useEffect(() => {
-    if (!memberDropdownOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (memberDropdownRef.current && !memberDropdownRef.current.contains(e.target as Node)) {
-        setMemberDropdownOpen(false);
-      }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMemberDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleKey);
-    };
-  }, [memberDropdownOpen]);
-
   /**
    * Fetches members, purchases, and the monthly budget summary in parallel for one family
    * group, preserving the currently selected member if they still belong to that family.
@@ -224,13 +207,12 @@ export default function App() {
           api.listPurchases(familyId),
           api.getBudgetSummary(familyId, month),
         ]);
-        setMembers(membersRes.members);
-        setPurchases(purchasesRes.purchases);
-        setBudgetSummary(budgetRes);
-        setSelectedMemberId((prev) => {
-          if (prev && membersRes.members.some((m) => m.id === prev)) return prev;
-          return membersRes.members[0]?.id ?? null;
-        });
+        const nextMembers = Array.isArray(membersRes?.members) ? membersRes.members : [];
+        const nextPurchases = Array.isArray(purchasesRes?.purchases) ? purchasesRes.purchases : [];
+        setMembers(nextMembers);
+        setPurchases(nextPurchases);
+        setBudgetSummary(budgetRes ?? null);
+        setSelectedMemberIds(loadPersistedMemberIds(familyId, nextMembers));
       } catch (err) {
         setWorkspaceError(err instanceof Error ? err.message : 'Unable to load household data.');
       }
@@ -248,7 +230,8 @@ export default function App() {
     setLoadingWorkspace(true);
     setWorkspaceError(null);
     try {
-      const { families: fams } = await api.listFamilies();
+      const familiesRes = await api.listFamilies();
+      const fams = Array.isArray(familiesRes?.families) ? familiesRes.families : [];
       setFamilies(fams);
       const nextFamilyId =
         activeFamilyId && fams.some((f) => f.id === activeFamilyId)
@@ -290,7 +273,7 @@ export default function App() {
     setFamilies([]);
     setActiveFamilyId('');
     setMembers([]);
-    setSelectedMemberId(null);
+    setSelectedMemberIds([]);
     setPurchases([]);
     setBudgetSummary(null);
     setLatestReport(null);
@@ -342,7 +325,9 @@ export default function App() {
       const { report } = await api.analyzeWithAgent({
         taskType: 'barcode_analysis',
         barcode,
-        familyMemberId: selectedMemberId,
+        familyId: activeFamilyId || null,
+        familyMemberId: selectedMember?.id ?? null,
+        memberIds: selectedMemberIds,
         requestAlternatives: false,
       });
       setLatestReport(report);
@@ -372,7 +357,9 @@ export default function App() {
         taskType,
         barcode: product.barcode || undefined,
         product: taskType !== 'barcode_analysis' ? { ...product, verifiedByUser: true } : undefined,
-        familyMemberId: selectedMemberId,
+        familyId: activeFamilyId || null,
+        familyMemberId: selectedMember?.id ?? null,
+        memberIds: selectedMemberIds,
         requestAlternatives: false,
       });
       setLatestReport(report);
@@ -392,12 +379,27 @@ export default function App() {
     setLatestReport((prev) => (prev ? { ...prev, alternatives } : prev));
   };
 
+  const handleChangeSelectedMemberIds = useCallback(
+    (nextIds: string[]) => {
+      const safeNext = Array.isArray(nextIds) ? nextIds : [];
+      setSelectedMemberIds(safeNext);
+      if (activeFamilyId) {
+        savePersistedMemberIds(activeFamilyId, safeNext);
+      }
+    },
+    [activeFamilyId]
+  );
+
   if (!user) {
     return <AuthScreen onAuthenticated={(u) => setUser(u)} />;
   }
 
-  const activeFamily = families.find((f) => f.id === activeFamilyId) ?? families[0] ?? null;
-  const selectedMember = members.find((m) => m.id === selectedMemberId) ?? null;
+  const safeFamilies = Array.isArray(families) ? families : [];
+  const safeMembers = Array.isArray(members) ? members : [];
+  const safeSelectedIds = Array.isArray(selectedMemberIds) ? selectedMemberIds : [];
+  const activeFamily = safeFamilies.find((f) => f.id === activeFamilyId) ?? safeFamilies[0] ?? null;
+  const selectedMembers = safeMembers.filter((m) => safeSelectedIds.includes(m.id));
+  const selectedMember = selectedMembers[0] ?? null;
   const currentNav = NAV_ITEMS.find((n) => n.id === section) ?? NAV_ITEMS[0];
   const currency = user.currency || 'USD';
   const isMoreSectionActive = !MOBILE_PRIMARY_TABS.some((t) => t.id === section);
@@ -411,7 +413,6 @@ export default function App() {
   const navigateTo = (next: NavSection) => {
     setSection(next);
     setMobileMenuOpen(false);
-    setMemberDropdownOpen(false);
     setWorkspaceError(null);
   };
 
@@ -674,121 +675,12 @@ export default function App() {
             </div>
           </div>
 
-          {/* Polished Screening Member Selector Dropdown with Avatar Initials */}
-          <div className="relative shrink-0" ref={memberDropdownRef}>
-            <button
-              type="button"
-              id="active-member-select"
-              aria-haspopup="listbox"
-              aria-expanded={memberDropdownOpen}
-              onClick={() => setMemberDropdownOpen((open) => !open)}
-              className="flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 bg-white hover:bg-[var(--color-surface-50)] border border-[var(--color-surface-200)] hover:border-[var(--color-primary-300)] rounded-full shadow-xs transition-all cursor-pointer max-w-[190px] sm:max-w-[260px]"
-            >
-              {selectedMember ? (
-                <span className="w-6 h-6 rounded-full bg-[var(--color-primary-100)] text-[var(--color-primary-800)] border border-[var(--color-primary-200)] text-[11px] font-bold flex items-center justify-center shrink-0">
-                  {getInitials(selectedMember.name)}
-                </span>
-              ) : (
-                <span className="w-6 h-6 rounded-full bg-[var(--color-surface-100)] text-[var(--color-surface-500)] flex items-center justify-center shrink-0">
-                  <UserRound className="w-3.5 h-3.5" />
-                </span>
-              )}
-              <span className="hidden md:inline text-[11px] font-medium text-[var(--color-surface-500)] whitespace-nowrap">
-                Screening:
-              </span>
-              <span className="text-xs font-semibold text-[var(--color-surface-900)] truncate">
-                {selectedMember ? selectedMember.name : 'No member'}
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-[var(--color-surface-400)] shrink-0 transition-transform duration-150 ${
-                  memberDropdownOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {memberDropdownOpen && (
-              <div
-                role="listbox"
-                aria-label="Select family member for screening"
-                className="absolute right-0 mt-2 w-64 bg-white border border-[var(--color-surface-200)] rounded-2xl shadow-dropdown py-1.5 z-50 dropdown-enter"
-              >
-                <div className="px-3.5 py-2 border-b border-[var(--color-surface-100)]">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-surface-500)]">
-                    Active Screening Profile
-                  </p>
-                </div>
-
-                <div className="max-h-64 overflow-y-auto py-1">
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={!selectedMemberId}
-                    onClick={() => {
-                      setSelectedMemberId(null);
-                      setMemberDropdownOpen(false);
-                    }}
-                    className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-xs transition-colors cursor-pointer ${
-                      !selectedMemberId
-                        ? 'bg-[var(--color-primary-50)] text-[var(--color-primary-800)] font-semibold'
-                        : 'text-[var(--color-surface-700)] hover:bg-[var(--color-surface-50)]'
-                    }`}
-                  >
-                    <span className="w-7 h-7 rounded-full bg-[var(--color-surface-100)] text-[var(--color-surface-500)] flex items-center justify-center shrink-0">
-                      <UserRound className="w-3.5 h-3.5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate">No member selected</p>
-                      <p className="text-[10px] text-[var(--color-surface-500)] font-normal">
-                        General nutritional check only
-                      </p>
-                    </div>
-                    {!selectedMemberId && <Check className="w-3.5 h-3.5 text-[var(--color-primary-700)] shrink-0" />}
-                  </button>
-
-                  {members.map((m) => {
-                    const isSelected = m.id === selectedMemberId;
-                    const alertCount = m.allergies.length + m.dietaryRestrictions.length;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        onClick={() => {
-                          setSelectedMemberId(m.id);
-                          setMemberDropdownOpen(false);
-                        }}
-                        className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-xs transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'bg-[var(--color-primary-50)] text-[var(--color-primary-800)] font-semibold'
-                            : 'text-[var(--color-surface-700)] hover:bg-[var(--color-surface-50)]'
-                        }`}
-                      >
-                        <span
-                          className={`w-7 h-7 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 border ${
-                            isSelected
-                              ? 'bg-[var(--color-primary-600)] text-white border-[var(--color-primary-600)]'
-                              : 'bg-[var(--color-accent-50)] text-[var(--color-accent-800)] border-[var(--color-accent-200)]'
-                          }`}
-                        >
-                          {getInitials(m.name)}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate">{m.name}</p>
-                          <p className="text-[10px] text-[var(--color-surface-500)] font-normal truncate">
-                            {alertCount > 0
-                              ? `${alertCount} health rule${alertCount > 1 ? 's' : ''} active`
-                              : 'No dietary rules'}
-                          </p>
-                        </div>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-[var(--color-primary-700)] shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+          {/* Multi-member Screening Selector Dropdown */}
+          <HeaderMemberSelector
+            members={members}
+            selectedMemberIds={selectedMemberIds}
+            onChangeSelectedIds={handleChangeSelectedMemberIds}
+          />
         </header>
 
         {/* Main Content Area with Smooth Section Transition */}
@@ -816,8 +708,9 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <Suspense fallback={<SectionSkeletonFallback />}>
-              <div key={section} className="section-transition">
+            <ErrorBoundary key={section} scope="section" sectionName={currentNav.label}>
+              <Suspense fallback={<SectionSkeletonFallback />}>
+                <div key={section} className="section-transition">
               {section === 'overview' && (
                 <OverviewSection
                   familyName={activeFamily?.name || 'Household'}
@@ -834,6 +727,7 @@ export default function App() {
               {section === 'scan' && (
                 <BarcodeScannerSection
                   selectedMember={selectedMember}
+                  selectedMemberIds={selectedMemberIds}
                   onAnalysisComplete={handleAnalysisComplete}
                   onNavigate={navigateTo}
                 />
@@ -842,6 +736,7 @@ export default function App() {
               {section === 'ocr' && (
                 <OcrScannerSection
                   selectedMember={selectedMember}
+                  selectedMemberIds={selectedMemberIds}
                   onAnalysisComplete={handleAnalysisComplete}
                 />
               )}
@@ -849,6 +744,7 @@ export default function App() {
               {section === 'manual' && (
                 <ManualEntrySection
                   selectedMember={selectedMember}
+                  selectedMemberIds={selectedMemberIds}
                   onAnalysisComplete={handleAnalysisComplete}
                 />
               )}
@@ -858,9 +754,11 @@ export default function App() {
                   families={families}
                   activeFamilyId={activeFamilyId}
                   members={members}
-                  selectedMemberId={selectedMemberId}
+                  selectedMemberIds={selectedMemberIds}
                   onSelectFamily={(id) => setActiveFamilyId(id)}
-                  onSelectMember={(id) => setSelectedMemberId(id)}
+                  onToggleMember={(id) => handleChangeSelectedMemberIds(toggleMemberSelection(selectedMemberIds, id))}
+                  onSelectAllMembers={() => handleChangeSelectedMemberIds(selectAllMembers(members))}
+                  onClearSelectedMembers={() => handleChangeSelectedMemberIds(clearMemberSelection())}
                   onDataChanged={loadAllWorkspace}
                 />
               )}
@@ -871,6 +769,7 @@ export default function App() {
                   activeFamilyId={activeFamilyId}
                   members={members}
                   selectedMember={selectedMember}
+                  selectedMemberIds={selectedMemberIds}
                   currency={currency}
                   onNavigate={navigateTo}
                   onAddToComparison={handleAddToComparison}
@@ -883,6 +782,8 @@ export default function App() {
                 <AlternativesSection
                   report={latestReport}
                   selectedMember={selectedMember}
+                  selectedMembers={selectedMembers}
+                  selectedMemberIds={selectedMemberIds}
                   onUpdateAlternatives={handleUpdateAlternatives}
                   onAddToComparison={handleAddToComparison}
                   onInspectBarcode={handleInspectBarcode}
@@ -894,7 +795,8 @@ export default function App() {
                 <ComparisonSection
                   products={comparisonProducts}
                   members={members}
-                  selectedMemberId={selectedMemberId}
+                  selectedMemberId={selectedMember?.id ?? null}
+                  selectedMemberIds={selectedMemberIds}
                   currency={currency}
                   onAddProduct={handleAddToComparison}
                   onRemoveProduct={(id) =>
@@ -905,7 +807,8 @@ export default function App() {
                       prev.map((p) => (p.id === id ? { ...p, userPrice: price } : p))
                     )
                   }
-                  onSelectMember={(id) => setSelectedMemberId(id)}
+                  onSelectMember={(id) => handleChangeSelectedMemberIds(id ? [id] : [])}
+                  onChangeSelectedMemberIds={handleChangeSelectedMemberIds}
                 />
               )}
 
@@ -944,8 +847,9 @@ export default function App() {
                   onFamiliesChanged={loadAllWorkspace}
                 />
               )}
-              </div>
-            </Suspense>
+                </div>
+              </Suspense>
+            </ErrorBoundary>
           )}
         </main>
 

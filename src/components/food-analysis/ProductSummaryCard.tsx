@@ -4,7 +4,7 @@
  * Rendered by `FoodAnalysisSection.tsx`; depends on `src/services/api.ts`, `format.ts`, and `ProductThumbnail`.
  */
 import { ExternalLink, Scale, ShoppingBag } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   api,
   type AgentAnalysisReport,
@@ -20,6 +20,7 @@ interface ProductSummaryCardProps {
   activeFamilyId: string;
   members: FamilyMemberRecord[];
   selectedMember: FamilyMemberRecord | null;
+  selectedMemberIds?: string[];
   currency: string;
   onAddToComparison: (product: ProductData) => void;
   onPurchaseSaved: () => Promise<void>;
@@ -38,19 +39,34 @@ export function ProductSummaryCard({
   activeFamilyId,
   members,
   selectedMember,
+  selectedMemberIds,
   currency,
   onAddToComparison,
   onPurchaseSaved,
   onReanalyzeForMember,
 }: ProductSummaryCardProps) {
+  const effectiveMemberIds =
+    selectedMemberIds !== undefined
+      ? selectedMemberIds
+      : selectedMember
+        ? [selectedMember.id]
+        : [];
+  const defaultPurchaseMemberId = effectiveMemberIds.length === 1 ? effectiveMemberIds[0] : '';
+
   const [showPurchaseForm, setShowPurchaseForm] = useState(false);
-  const [purchaseMemberId, setPurchaseMemberId] = useState<string>(selectedMember?.id || '');
+  const [purchaseMemberId, setPurchaseMemberId] = useState<string>(defaultPurchaseMemberId);
   const [quantity, setQuantity] = useState('1');
   const [unitPrice, setUnitPrice] = useState('');
   const [savingPurchase, setSavingPurchase] = useState(false);
   const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [addedToCompare, setAddedToCompare] = useState(false);
+
+  useEffect(() => {
+    if (!showPurchaseForm) {
+      setPurchaseMemberId(defaultPurchaseMemberId);
+    }
+  }, [defaultPurchaseMemberId, showPurchaseForm]);
 
   /**
    * Validates quantity and unit price inputs, saves the analyzed food to the household
@@ -75,7 +91,9 @@ export function ProductSummaryCard({
     try {
       await api.createPurchase({
         familyId: activeFamilyId,
-        familyMemberId: purchaseMemberId || selectedMember?.id || null,
+        familyMemberId: purchaseMemberId || null,
+        familyMemberName:
+          !purchaseMemberId && effectiveMemberIds.length > 1 ? 'Multiple members' : null,
         barcode: product.barcode,
         productName: product.name,
         brand: product.brand,
@@ -191,7 +209,9 @@ export function ProductSummaryCard({
               onChange={(e) => setPurchaseMemberId(e.target.value)}
               className="input"
             >
-              <option value="">Shared Household</option>
+              <option value="">
+                {effectiveMemberIds.length > 1 ? 'Multiple members (Shared)' : 'Shared Household'}
+              </option>
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}

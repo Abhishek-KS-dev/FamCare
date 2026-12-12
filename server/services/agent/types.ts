@@ -12,6 +12,7 @@ import type {
   ClarificationRequest,
   FamilyCompatibilityResult,
   FamilyMemberRecord,
+  GroupCompatibilitySummary,
   IngredientAnalysisResult,
   NutritionalAnalysisResult,
   PendingActionRecord,
@@ -41,6 +42,7 @@ export interface RunAgentAnalysisInput {
   providedProduct?: ProductData | null;
   comparisonProducts?: ProductData[] | null;
   familyMember: FamilyMemberRecord | null;
+  familyMembers?: FamilyMemberRecord[];
   userId?: string | null;
   familyId?: string | null;
   requestAlternatives?: boolean;
@@ -60,6 +62,8 @@ export interface ComparisonDraftItem {
   ingredientAnalysis: IngredientAnalysisResult | null;
   nutritionalAnalysis: NutritionalAnalysisResult | null;
   familyCompatibility: FamilyCompatibilityResult | null;
+  memberCompatibility?: FamilyCompatibilityResult[];
+  groupSummary?: GroupCompatibilitySummary | null;
 }
 
 export interface AgentExecutionState {
@@ -68,10 +72,14 @@ export interface AgentExecutionState {
   ingredientAnalysis: IngredientAnalysisResult | null;
   nutritionalAnalysis: NutritionalAnalysisResult | null;
   familyCompatibility: FamilyCompatibilityResult | null;
+  memberCompatibility?: FamilyCompatibilityResult[];
+  groupSummary?: GroupCompatibilitySummary | null;
   alternatives: AlternativeSearchResult | null;
   comparisonDrafts: ComparisonDraftItem[];
   comparisonItems: ProductComparisonItem[];
   keyDifferences: string[];
+  comparisonWinnerIndex?: number | null;
+  comparisonWinnerReason?: string | null;
   ocrExtraction?: OcrExtractionResult | null;
   ocrError?: { statusCode: 400 | 500 | 503; error: string } | null;
   recalledMemoriesCount?: number;
@@ -91,4 +99,21 @@ export interface AgentExecutionState {
   verification?: AgentVerificationResult;
   pausedForUser?: boolean;
   clarificationRequest?: ClarificationRequest | null;
+}
+
+/**
+ * Resolves the effective list of selected family members from `input.familyMembers`
+ * (preferred) or legacy single `input.familyMember`.
+ *
+ * @param input - Agent run input parameters.
+ * @returns Non-null array of authorized `FamilyMemberRecord` entries.
+ */
+export function getSelectedMembers(input: Pick<RunAgentAnalysisInput, 'familyMember' | 'familyMembers'>): FamilyMemberRecord[] {
+  if (Array.isArray(input.familyMembers) && input.familyMembers.length > 0) {
+    return input.familyMembers;
+  }
+  if (input.familyMember) {
+    return [input.familyMember];
+  }
+  return [];
 }

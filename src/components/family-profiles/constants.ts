@@ -23,6 +23,9 @@ export interface MemberFormValues {
   dietaryRestrictions: string;
   foodsToAvoid: string;
   nutritionalPreferences: string;
+  conditions: string[];
+  autoAdded: Record<string, string[]>;
+  notes: string;
 }
 
 export const EMPTY_MEMBER_FORM: MemberFormValues = {
@@ -32,6 +35,9 @@ export const EMPTY_MEMBER_FORM: MemberFormValues = {
   dietaryRestrictions: '',
   foodsToAvoid: '',
   nutritionalPreferences: '',
+  conditions: [],
+  autoAdded: {},
+  notes: '',
 };
 
 /**

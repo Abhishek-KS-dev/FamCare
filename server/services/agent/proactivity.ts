@@ -138,7 +138,8 @@ export async function confirmPendingAction(
     const totalPrice = Math.round(quantity * unitPrice * 100) / 100;
 
     let familyMemberId: string | null = null;
-    let familyMemberName: string | null = null;
+    let familyMemberName: string | null =
+      p.familyMemberName === 'Multiple members' ? 'Multiple members' : null;
     if (typeof p.familyMemberId === 'string' && p.familyMemberId.trim()) {
       const member = await db.familyMembers.findOwnedById(p.familyMemberId.trim(), userId);
       if (member) {

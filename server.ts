@@ -28,7 +28,11 @@ async function startServer() {
 
   app.disable('x-powered-by');
   app.use(securityHeaders);
-  app.use(express.json({ limit: '2mb' }));
+  app.use('/api/voice/transcribe', express.json({ limit: '8mb' }));
+  app.use((req, res, next) => {
+    if (req.path === '/api/voice/transcribe') return next();
+    return express.json({ limit: '2mb' })(req, res, next);
+  });
 
   const dbStatus = await initializeDatabase();
   console.log(`[FamCare] Storage initialized: ${dbStatus.mode} — ${dbStatus.notice}`);

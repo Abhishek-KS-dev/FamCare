@@ -60,3 +60,91 @@ export function sanitizeOptionalNumber(value: unknown, min = 0, max = 1000000): 
   if (!Number.isFinite(num) || num < min || num > max) return null;
   return Math.round(num * 1000) / 1000;
 }
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Normalizes and validates a list of health condition IDs against the curated catalog,
+ * separating valid deduplicated IDs from any unrecognized values so routes can reject invalid input.
+ *
+ * @param value - Unknown raw input (expected `string[]` or omitted).
+ * @param validIds - Set of valid condition IDs loaded from `healthConditions.json`.
+ * @param maxItems - Maximum allowed conditions per member (defaults to 30).
+ * @returns `{ valid, unknown, invalidFormat }`.
+ */
+export function sanitizeConditionIds(
+  value: unknown,
+  validIds: ReadonlySet<string>,
+  maxItems = 30
+): { valid: string[]; unknown: string[]; invalidFormat: boolean } {
+  if (value === undefined || value === null) {
+    return { valid: [], unknown: [], invalidFormat: false };
+  }
+  if (!Array.isArray(value)) {
+    return { valid: [], unknown: [], invalidFormat: true };
+  }
+
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  const unknown: string[] = [];
+
+  for (const item of value) {
+    if (typeof item !== 'string') {
+      unknown.push(String(item));
+      continue;
+    }
+    const clean = sanitizeString(item, 60);
+    if (!clean) continue;
+    if (!validIds.has(clean)) {
+      unknown.push(clean);
+      continue;
+    }
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      valid.push(clean);
+    }
+    if (valid.length >= maxItems) break;
+  }
+
+  return { valid, unknown, invalidFormat: false };
+}
+
+/**
+ * Sanitizes an `autoAdded` provenance map (`{ [entryLabel]: conditionId[] }`), removing
+ * unsafe keys, capping size, and optionally filtering condition IDs against `validIds`.
+ *
+ * @param value - Unknown raw object or Map stored/submitted for `autoAdded`.
+ * @param validIds - Optional set of allowed condition IDs.
+ * @returns Clean `Record<string, string[]>` safe to store and serialize.
+ */
+export function sanitizeAutoAddedRecord(
+  value: unknown,
+  validIds?: ReadonlySet<string>
+): Record<string, string[]> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+
+  const entries: Array<[unknown, unknown]> =
+    value instanceof Map ? Array.from(value.entries()) : Object.entries(value as Record<string, unknown>);
+
+  const result: Record<string, string[]> = {};
+  let count = 0;
+
+  for (const [rawKey, rawList] of entries) {
+    if (typeof rawKey !== 'string' || UNSAFE_OBJECT_KEYS.has(rawKey)) continue;
+    const cleanKey = sanitizeString(rawKey, 80);
+    if (!cleanKey) continue;
+
+    const cleanConds = sanitizeStringArray(rawList, 30, 60).filter((cid) =>
+      validIds ? validIds.has(cid) : true
+    );
+    if (cleanConds.length === 0) continue;
+
+    result[cleanKey] = cleanConds;
+    count++;
+    if (count >= 100) break;
+  }
+
+  return result;
+}

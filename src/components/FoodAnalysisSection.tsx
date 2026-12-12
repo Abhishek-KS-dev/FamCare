@@ -23,6 +23,7 @@ interface FoodAnalysisSectionProps {
   activeFamilyId: string;
   members: FamilyMemberRecord[];
   selectedMember: FamilyMemberRecord | null;
+  selectedMemberIds?: string[];
   currency: string;
   onNavigate: (section: NavSection) => void;
   onAddToComparison: (product: ProductData) => void;
@@ -43,6 +44,7 @@ export function FoodAnalysisSection({
   activeFamilyId,
   members,
   selectedMember,
+  selectedMemberIds,
   currency,
   onNavigate,
   onAddToComparison,
@@ -115,12 +117,16 @@ export function FoodAnalysisSection({
   }
 
   const product = report.product;
-  const hasCompatibilityIssue = report.familyCompatibility?.status === 'CONFLICT';
+  const hasCompatibilityIssue =
+    (report.groupSummary?.conflictCount ?? 0) > 0 ||
+    report.familyCompatibility?.status === 'CONFLICT';
 
   return (
     <div className="space-y-6">
       <CompatibilityVerdictCard
         compat={report.familyCompatibility}
+        memberCompatibility={report.memberCompatibility}
+        groupSummary={report.groupSummary}
         alternativesCount={report.alternatives ? report.alternatives.recommendations.length : null}
         onNavigate={onNavigate}
       />
@@ -131,6 +137,7 @@ export function FoodAnalysisSection({
         activeFamilyId={activeFamilyId}
         members={members}
         selectedMember={selectedMember}
+        selectedMemberIds={selectedMemberIds}
         currency={currency}
         onAddToComparison={onAddToComparison}
         onPurchaseSaved={onPurchaseSaved}

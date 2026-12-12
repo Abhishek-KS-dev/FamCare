@@ -13,7 +13,7 @@ import {
   Search,
   ShieldCheck,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   api,
   type AgentAnalysisReport,
@@ -22,12 +22,18 @@ import {
   type FamilyMemberRecord,
   type ProductData,
 } from '../services/api.ts';
+import {
+  formatEmptyAlternativesReason,
+  shouldAutoLoadAlternatives,
+} from '../utils/alternativesHelpers.ts';
 import type { NavSection } from './OverviewSection.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 
 interface AlternativesSectionProps {
   report: AgentAnalysisReport | null;
   selectedMember: FamilyMemberRecord | null;
+  selectedMembers?: FamilyMemberRecord[];
+  selectedMemberIds?: string[];
   onUpdateAlternatives: (alternatives: AlternativeSearchResult) => void;
   onAddToComparison: (product: ProductData) => void;
   onInspectBarcode: (barcode: string) => Promise<void>;
@@ -45,6 +51,8 @@ interface AlternativesSectionProps {
 export function AlternativesSection({
   report,
   selectedMember,
+  selectedMembers,
+  selectedMemberIds,
   onUpdateAlternatives,
   onAddToComparison,
   onInspectBarcode,
@@ -53,26 +61,45 @@ export function AlternativesSection({
   const [customQuery, setCustomQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const autoLoadedKeyRef = useRef<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const baseProduct = report?.product ?? null;
   const alternatives = report?.alternatives ?? null;
+  const effectiveMembers =
+    selectedMembers && selectedMembers.length > 0
+      ? selectedMembers
+      : selectedMember
+        ? [selectedMember]
+        : [];
+  const effectiveMemberIds =
+    selectedMemberIds !== undefined
+      ? selectedMemberIds
+      : effectiveMembers.map((m) => m.id);
 
   /**
-   * Calls `api.getAlternatives` for `baseProduct` and the active family member, updating
+   * Calls `api.getAlternatives` for `baseProduct` and the active family member(s), updating
    * the parent report's alternatives state or surfacing a search error.
    *
    * @param queryOverride - Optional refined search phrase entered by the user.
+   * @param opts - Optional relaxation flags (`relaxHealthComparison`, `ignoreProfileFilters`).
    * @returns Promise resolving after recommendations or errors are updated.
    */
-  const fetchAlternatives = async (queryOverride?: string) => {
+  const fetchAlternatives = async (
+    queryOverride?: string,
+    opts?: { relaxHealthComparison?: boolean; ignoreProfileFilters?: boolean }
+  ) => {
     if (!baseProduct) return;
     setError(null);
     setLoading(true);
     try {
       const res = await api.getAlternatives({
         product: baseProduct,
-        familyMemberId: selectedMember?.id ?? null,
+        familyMemberId: effectiveMemberIds[0] ?? null,
+        memberIds: effectiveMemberIds,
         query: queryOverride?.trim() || undefined,
+        relaxHealthComparison: opts?.relaxHealthComparison,
+        ignoreProfileFilters: opts?.ignoreProfileFilters,
       });
       if (res.error && res.alternatives.recommendations.length === 0) {
         setError(res.error);
@@ -84,6 +111,17 @@ export function AlternativesSection({
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!report || !baseProduct) return;
+    const reportKey = `${report.timestamp}|${baseProduct.id}|${baseProduct.name}`;
+    if (autoLoadedKeyRef.current === reportKey) return;
+    if (shouldAutoLoadAlternatives(report) && !loading) {
+      autoLoadedKeyRef.current = reportKey;
+      void fetchAlternatives();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report, baseProduct?.id, baseProduct?.name]);
 
   /**
    * Submits the refined search query form to re-query Open Food Facts alternatives.
@@ -152,14 +190,17 @@ export function AlternativesSection({
           <h1 className="section-title">Alternative Product Recommendations</h1>
           <p className="mt-1 text-sm text-[var(--color-surface-600)]">
             Alternatives for <span className="font-semibold text-[var(--color-surface-900)]">{baseProduct.name}</span>
-            {selectedMember
-              ? ` · Filtered for ${selectedMember.name}`
-              : ' · General nutritional comparison'}
+            {effectiveMembers.length > 1
+              ? ` · Filtered for ${effectiveMembers.length} members (${effectiveMembers.map((m) => m.name).join(', ')})`
+              : effectiveMembers.length === 1
+                ? ` · Filtered for ${effectiveMembers[0].name}`
+                : ' · General nutritional comparison'}
           </p>
         </div>
 
         <form onSubmit={handleRefineSearch} className="flex items-center gap-2">
           <input
+            ref={searchInputRef}
             type="text"
             aria-label="Refine alternative search category"
             value={customQuery}
@@ -235,35 +276,102 @@ export function AlternativesSection({
 
       {!alternatives ? (
         <div className="card p-8 text-center space-y-3">
-          <p className="text-sm text-[var(--color-surface-600)]">
-            The Food Intelligence Agent did not automatically run an alternative search for this product. You can search Open Food Facts for healthier alternatives now.
-          </p>
-          <button
-            type="button"
-            onClick={() => void fetchAlternatives()}
-            disabled={loading}
-            className="btn-primary text-xs py-2.5 px-4"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-            <span>Search Open Food Facts Alternatives</span>
-          </button>
+          {loading ? (
+            <div className="flex flex-col items-center gap-2.5 py-4">
+              <Loader2 className="w-6 h-6 animate-spin text-[var(--color-primary-700)]" />
+              <p className="text-sm font-semibold text-[var(--color-surface-900)]">
+                Searching for safer alternatives...
+              </p>
+              <p className="text-xs text-[var(--color-surface-500)]">
+                Checking Open Food Facts and local Indian food datasets.
+              </p>
+            </div>
+          ) : (
+            <>
+              <p className="text-sm text-[var(--color-surface-600)]">
+                The Food Intelligence Agent did not automatically run an alternative search for this product. You can search Open Food Facts for healthier alternatives now.
+              </p>
+              <button
+                type="button"
+                onClick={() => void fetchAlternatives()}
+                disabled={loading}
+                className="btn-primary text-xs py-2.5 px-4"
+              >
+                <Search className="w-4 h-4" />
+                <span>Search Open Food Facts Alternatives</span>
+              </button>
+            </>
+          )}
         </div>
       ) : (
         <>
+          {alternatives.profileScreeningSkipped && (
+            <div
+              role="alert"
+              className="card bg-[var(--color-danger-50)] border-[var(--color-danger-200)] p-4 text-xs text-[var(--color-danger-800)] flex items-start gap-2.5"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-danger-600)]" />
+              <p className="leading-relaxed">
+                <span className="font-bold">Not screened against the profile:</span>{' '}
+                These results are shown for general comparison only. Allergy and dietary profile filters were bypassed — check physical packaging carefully before purchase.
+              </p>
+            </div>
+          )}
+
+          {alternatives.healthComparisonRelaxed && !alternatives.profileScreeningSkipped && (
+            <div className="card bg-[var(--color-accent-50)] border-[var(--color-accent-200)] p-3.5 text-xs text-[var(--color-accent-900)] flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-accent-700)]" />
+              <p>
+                <span className="font-bold">Health comparison relaxed:</span>{' '}
+                Candidates that did not beat the original item on key nutrients are included below. Allergy and dietary conflict exclusions remain strictly active.
+              </p>
+            </div>
+          )}
+
           {alternatives.recommendations.length === 0 ? (
-            <div className="card p-8 text-center space-y-3">
+            <div className="card p-8 text-center space-y-4">
               <div className="w-11 h-11 rounded-2xl bg-[var(--color-warning-50)] text-[var(--color-warning-700)] border border-[var(--color-warning-200)] flex items-center justify-center mx-auto">
                 <AlertTriangle className="w-5 h-5" />
               </div>
-              <h3 className="text-sm font-bold text-[var(--color-surface-900)]">
-                No healthier alternatives found
-              </h3>
-              <p className="text-xs text-[var(--color-surface-600)] max-w-md mx-auto leading-relaxed">
-                Out of {alternatives.candidatesEvaluated} candidates evaluated from Open Food Facts, {alternatives.excludedNotHealthier ?? 0} were excluded because they did not improve on any key nutritional metric (sugar, saturated fat, sodium, protein, or fiber) or had significantly higher energy, and {alternatives.excludedDueToConflict} conflicted with family preferences.
-              </p>
-              <p className="text-xs text-[var(--color-surface-500)]">
-                Try entering a broader food category in the search box above (e.g. &quot;oat milk&quot;, &quot;whole grain bread&quot;, &quot;dark chocolate&quot;).
-              </p>
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-bold text-[var(--color-surface-900)]">
+                  No healthier alternatives found
+                </h3>
+                <p className="text-xs text-[var(--color-surface-600)] max-w-lg mx-auto leading-relaxed">
+                  {formatEmptyAlternativesReason(alternatives)}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                {alternatives.excludedNotHealthier > 0 && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void fetchAlternatives(customQuery, { relaxHealthComparison: true })}
+                    className="btn-primary text-xs py-2 px-3.5"
+                  >
+                    {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                    <span>Relax health comparison</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => searchInputRef.current?.focus()}
+                  className="btn-secondary text-xs py-2 px-3.5"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Search with a different keyword</span>
+                </button>
+                {effectiveMemberIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void fetchAlternatives(customQuery, { ignoreProfileFilters: true })}
+                    className="btn-secondary text-xs py-2 px-3.5"
+                  >
+                    <span>Search without profile filters (general comparison)</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -294,18 +402,53 @@ export function AlternativesSection({
                     </div>
 
                     {/* Compatibility Note */}
-                    <p
-                      className={`text-xs flex items-start gap-1.5 font-medium ${
-                        alt.ingredientsAvailable ? 'text-[var(--color-success-700)]' : 'text-[var(--color-warning-700)]'
-                      }`}
-                    >
-                      {alt.ingredientsAvailable ? (
-                        <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="space-y-1.5">
+                      {alternatives.profileScreeningSkipped && (
+                        <span className="badge badge-danger text-[10px]">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>Not screened against the profile</span>
+                        </span>
                       )}
-                      <span>{alt.compatibilityNote}</span>
-                    </p>
+                      {!alternatives.profileScreeningSkipped &&
+                        typeof alt.totalMembersChecked === 'number' &&
+                        alt.totalMembersChecked > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`badge text-[10px] ${
+                              (alt.compatibleMemberCount ?? 0) < alt.totalMembersChecked
+                                ? 'badge-warning'
+                                : 'badge-success'
+                            }`}
+                          >
+                            {(alt.compatibleMemberCount ?? 0) < alt.totalMembersChecked ? (
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <ShieldCheck className="w-3 h-3 shrink-0" />
+                            )}
+                            <span>
+                              Safe for {alt.compatibleMemberCount ?? 0} of {alt.totalMembersChecked} selected members
+                            </span>
+                          </span>
+                          {alt.conflictingMemberNames && alt.conflictingMemberNames.length > 0 && (
+                            <span className="text-[11px] font-medium text-[var(--color-danger-700)]">
+                              Conflicts with: {alt.conflictingMemberNames.join(', ')}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <p
+                        className={`text-xs flex items-start gap-1.5 font-medium ${
+                          alt.ingredientsAvailable ? 'text-[var(--color-success-700)]' : 'text-[var(--color-warning-700)]'
+                        }`}
+                      >
+                        {alt.ingredientsAvailable ? (
+                          <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        )}
+                        <span>{alt.compatibilityNote}</span>
+                      </p>
+                    </div>
 
                     {/* Nutritional Comparison Row */}
                     <div className="grid grid-cols-4 gap-2 py-2.5 px-2 rounded-xl bg-[var(--color-surface-50)] border border-[var(--color-surface-200)] text-center">

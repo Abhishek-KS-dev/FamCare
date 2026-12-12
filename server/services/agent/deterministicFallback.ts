@@ -5,7 +5,7 @@
  */
 import { deriveAlternativeSearchTerms } from '../deterministicRules.ts';
 import { executeAgentTool } from './toolExecutor.ts';
-import type { AgentExecutionState, RunAgentAnalysisInput } from './types.ts';
+import { getSelectedMembers, type AgentExecutionState, type RunAgentAnalysisInput } from './types.ts';
 
 /**
  * Builds a plain-English fallback summary paragraph from completed deterministic tool
@@ -17,8 +17,15 @@ import type { AgentExecutionState, RunAgentAnalysisInput } from './types.ts';
  */
 export function buildDeterministicSummary(state: AgentExecutionState, memberSelected: boolean): string {
   if (state.comparisonItems.length >= 2) {
-    return state.keyDifferences.length > 0
-      ? state.keyDifferences.slice(0, 3).join(' ')
+    const parts: string[] = [];
+    if (state.comparisonWinnerReason) {
+      parts.push(state.comparisonWinnerReason);
+    }
+    if (state.keyDifferences.length > 0) {
+      parts.push(state.keyDifferences.slice(0, 3).join(' '));
+    }
+    return parts.length > 0
+      ? parts.join(' ')
       : 'Comparison completed across selected products using available nutrition and ingredient data.';
   }
 
@@ -41,7 +48,22 @@ export function buildDeterministicSummary(state: AgentExecutionState, memberSele
     parts.push(`Detected standard allergen groups: ${state.ingredientAnalysis.detectedAllergens.join(', ')}.`);
   }
 
-  if (state.familyCompatibility) {
+  if (state.groupSummary && state.groupSummary.totalMembers > 1) {
+    const gs = state.groupSummary;
+    if (gs.conflictCount > 0) {
+      parts.push(
+        `Family screening flagged conflicts for ${gs.conflictCount} of ${gs.totalMembers} selected members (${gs.cautionCount} caution, ${gs.clearCount} clear).`
+      );
+    } else if (gs.cautionCount > 0) {
+      parts.push(
+        `No conflicts matched available metadata across ${gs.totalMembers} selected members, but missing ingredients require manual package verification.`
+      );
+    } else {
+      parts.push(
+        `No registered conflicts were found in available ingredient data across all ${gs.totalMembers} selected members.`
+      );
+    }
+  } else if (state.familyCompatibility) {
     if (state.familyCompatibility.status === 'CONFLICT') {
       parts.push(
         `Deterministic family screening flagged ${state.familyCompatibility.conflicts.length} conflict(s) for ${state.familyCompatibility.memberName}.`
@@ -65,7 +87,7 @@ export function buildDeterministicSummary(state: AgentExecutionState, memberSele
 
   if (state.alternatives) {
     parts.push(
-      `Evaluated ${state.alternatives.candidatesEvaluated} Open Food Facts candidates and ranked ${state.alternatives.recommendations.length} potential alternative(s) (never guaranteed allergen-free without label check).`
+      `Evaluated ${state.alternatives.candidatesEvaluated} candidates and ranked ${state.alternatives.recommendations.length} potential alternative(s) (verify physical label before consumption).`
     );
   }
 
@@ -85,6 +107,7 @@ export async function runDeterministicWorkflow(
   input: RunAgentAnalysisInput,
   state: AgentExecutionState
 ): Promise<void> {
+  const selectedMembers = getSelectedMembers(input);
   if (input.taskType === 'compare_products' && input.comparisonProducts && input.comparisonProducts.length >= 2) {
     for (let i = 0; i < input.comparisonProducts.length; i++) {
       const p = input.comparisonProducts[i];
@@ -100,10 +123,10 @@ export async function runDeterministicWorkflow(
         input,
         state
       );
-      if (input.familyMember) {
+      if (selectedMembers.length > 0) {
         await executeAgentTool(
           'check_family_compatibility',
-          { productIndex: i, reason: `Compare item ${i + 1} (${p.name}) against selected family member profile` },
+          { productIndex: i, reason: `Compare item ${i + 1} (${p.name}) against selected family member profile(s)` },
           input,
           state
         );
@@ -191,10 +214,10 @@ export async function runDeterministicWorkflow(
     state
   );
 
-  if (input.familyMember) {
+  if (selectedMembers.length > 0) {
     await executeAgentTool(
       'check_family_compatibility',
-      { reason: 'Run deterministic compatibility check against selected family member profile.' },
+      { reason: 'Run deterministic compatibility check against selected family member profile(s).' },
       input,
       state
     );
@@ -205,7 +228,7 @@ export async function runDeterministicWorkflow(
   const shouldRecommend =
     Boolean(input.requestAlternatives) ||
     hasConflict ||
-    (state.product.source === 'open_food_facts' && hasHighNutritionConcern);
+    hasHighNutritionConcern;
 
   if (shouldRecommend) {
     await executeAgentTool(

@@ -21,6 +21,7 @@ import type { NavSection } from './OverviewSection.tsx';
 
 interface BarcodeScannerSectionProps {
   selectedMember: FamilyMemberRecord | null;
+  selectedMemberIds?: string[];
   onAnalysisComplete: (report: AgentAnalysisReport) => void;
   onNavigate: (section: NavSection) => void;
 }
@@ -43,6 +44,7 @@ const LIVE_OFF_TEST_BARCODES = [
  */
 export function BarcodeScannerSection({
   selectedMember,
+  selectedMemberIds,
   onAnalysisComplete,
   onNavigate,
 }: BarcodeScannerSectionProps) {
@@ -99,10 +101,17 @@ export function BarcodeScannerSection({
     setAnalyzing(true);
 
     try {
+      const effectiveMemberIds =
+        selectedMemberIds !== undefined
+          ? selectedMemberIds
+          : selectedMember
+            ? [selectedMember.id]
+            : [];
       const { report } = await api.analyzeWithAgent({
         taskType: 'barcode_analysis',
         barcode: cleaned,
-        familyMemberId: selectedMember?.id ?? null,
+        familyMemberId: effectiveMemberIds[0] ?? null,
+        memberIds: effectiveMemberIds,
         requestAlternatives,
       });
 

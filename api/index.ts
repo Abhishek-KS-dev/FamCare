@@ -18,7 +18,11 @@ app.disable('x-powered-by');
 // Vercel sits behind exactly one proxy hop; trusting it makes `req.ip` the real client IP (SEC-03).
 app.set('trust proxy', 1);
 app.use(securityHeaders);
-app.use(express.json({ limit: '2mb' }));
+app.use('/api/voice/transcribe', express.json({ limit: '8mb' }));
+app.use((req, res, next) => {
+  if (req.path === '/api/voice/transcribe') return next();
+  return express.json({ limit: '2mb' })(req, res, next);
+});
 
 // Mount all REST API endpoints (auth, families, members, products, analysis, purchases, budgets).
 app.use('/api', apiRouter);

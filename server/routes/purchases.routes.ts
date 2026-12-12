@@ -59,7 +59,8 @@ purchasesRouter.post('/purchases', requireAuth, async (req: AuthenticatedRequest
     }
 
     let familyMemberId: string | null = null;
-    let familyMemberName: string | null = null;
+    let familyMemberName: string | null =
+      req.body?.familyMemberName === 'Multiple members' ? 'Multiple members' : null;
     const reqMemberId = sanitizeString(req.body?.familyMemberId, 40);
     if (reqMemberId) {
       const member = await db.familyMembers.findOwnedById(reqMemberId, req.user!.userId);

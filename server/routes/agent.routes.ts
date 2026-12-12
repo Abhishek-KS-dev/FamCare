@@ -6,10 +6,7 @@
 import { Router, type Response } from 'express';
 import { db } from '../db/store.ts';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.ts';
-import {
-  deriveAlternativeSearchTerms,
-  evaluateAlternativeCandidates,
-} from '../services/deterministicRules.ts';
+import { findAndEvaluateAlternatives } from '../services/alternativeSearch.ts';
 import {
   confirmPendingAction,
   rejectPendingAction,
@@ -17,12 +14,112 @@ import {
   runFoodIntelligenceAgent,
   runWeeklyPlannerAgent,
 } from '../services/foodIntelligenceAgent.ts';
-import { searchOpenFoodFactsProducts } from '../services/openFoodFacts.ts';
 import type { AgentChatMessage, FamilyMemberRecord, ProductData } from '../types.ts';
 import { buildProductFromClientPayload } from '../utils/productPayload.ts';
 import { sanitizeString } from '../utils/sanitize.ts';
 
 export const agentRouter = Router();
+
+export const MAX_SCREENING_MEMBERS = 10;
+
+export type AuthorizedMembersResolution =
+  | { ok: true; members: FamilyMemberRecord[]; familyId: string | null }
+  | { ok: false; statusCode: 400 | 403; error: string };
+
+/**
+ * Resolves and authorizes one or more selected family members (`memberIds[]` and/or legacy
+ * `familyMemberId` / `memberId`) and their owning `familyId` for the authenticated user.
+ * Rejects non-array `memberIds`, >10 members, unknown IDs, or members from another user/family.
+ *
+ * @param rawBody - Untrusted request body object.
+ * @param userId - Authenticated user ID.
+ * @returns Authorized `{ members, familyId }` or an HTTP error descriptor.
+ */
+export async function resolveAuthorizedMembers(
+  rawBody: unknown,
+  userId: string
+): Promise<AuthorizedMembersResolution> {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, unknown>;
+
+  let explicitFamilyId: string | null = null;
+  const requestedFamilyId = sanitizeString(body.familyId, 40);
+  if (requestedFamilyId) {
+    const ownedFamily = await db.families.findOwnedById(requestedFamilyId, userId);
+    if (!ownedFamily) {
+      return { ok: false, statusCode: 403, error: 'Selected family group is not authorized for this account.' };
+    }
+    explicitFamilyId = ownedFamily.id;
+  }
+
+  const rawIds: string[] = [];
+  if (body.memberIds !== undefined && body.memberIds !== null) {
+    if (!Array.isArray(body.memberIds)) {
+      return { ok: false, statusCode: 400, error: 'memberIds must be an array of family member IDs.' };
+    }
+    if (body.memberIds.length > MAX_SCREENING_MEMBERS) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: `You can screen at most ${MAX_SCREENING_MEMBERS} family members at once.`,
+      };
+    }
+    for (const entry of body.memberIds) {
+      if (typeof entry !== 'string') {
+        return { ok: false, statusCode: 400, error: 'Each entry in memberIds must be a valid ID string.' };
+      }
+      const clean = sanitizeString(entry, 40);
+      if (!clean) {
+        return { ok: false, statusCode: 400, error: 'memberIds cannot contain empty IDs.' };
+      }
+      if (!rawIds.includes(clean)) rawIds.push(clean);
+    }
+  }
+
+  // Backward compatibility: include legacy single `familyMemberId` or `memberId` if supplied.
+  const legacyId = sanitizeString(body.familyMemberId ?? body.memberId, 40);
+  if (legacyId && !rawIds.includes(legacyId)) {
+    rawIds.push(legacyId);
+  }
+
+  if (rawIds.length > MAX_SCREENING_MEMBERS) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: `You can screen at most ${MAX_SCREENING_MEMBERS} family members at once.`,
+    };
+  }
+
+  const members: FamilyMemberRecord[] = [];
+  let targetFamilyId = explicitFamilyId;
+
+  for (const memberId of rawIds) {
+    const member = await db.familyMembers.findOwnedById(memberId, userId);
+    if (!member) {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: 'One or more selected family members are unknown or not authorized for this account.',
+      };
+    }
+    if (!targetFamilyId) {
+      targetFamilyId = member.familyId;
+    } else if (member.familyId !== targetFamilyId) {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: 'All selected family members must belong to the same family group.',
+      };
+    }
+    members.push(member);
+  }
+
+  if (!targetFamilyId) {
+    const userFamilies = await db.families.listByUser(userId);
+    targetFamilyId = userFamilies[0]?.id ?? null;
+  }
+
+  return { ok: true, members, familyId: targetFamilyId };
+}
 
 /**
  * Resolves and authorizes the active `familyId` from the selected member, request body,
@@ -83,25 +180,15 @@ agentRouter.post('/agent/analyze', requireAuth, async (req: AuthenticatedRequest
       return;
     }
 
-    const memberCheck = await resolveAuthorizedMember(
-      req.body?.familyMemberId,
-      req.user!.userId,
-      res,
-      'Selected family member is not authorized for this account.'
-    );
-    if (!memberCheck.ok) return;
-    const familyMember = memberCheck.member;
-
+    const memberCheck = await resolveAuthorizedMembers(req.body, req.user!.userId);
+    if (memberCheck.ok === false) {
+      res.status(memberCheck.statusCode).json({ error: memberCheck.error });
+      return;
+    }
+    const familyMember = memberCheck.members[0] ?? null;
+    const familyMembers = memberCheck.members;
+    const familyId = memberCheck.familyId;
     const requestAlternatives = Boolean(req.body?.requestAlternatives);
-
-    const familyCheck = await resolveAuthorizedFamilyId(
-      req.body?.familyId,
-      familyMember,
-      req.user!.userId,
-      res
-    );
-    if (!familyCheck.ok) return;
-    const familyId = familyCheck.familyId;
 
     const rawLabel = req.body?.labelImage;
     const labelImage =
@@ -123,6 +210,7 @@ agentRouter.post('/agent/analyze', requireAuth, async (req: AuthenticatedRequest
         taskType: 'barcode_analysis',
         barcode,
         familyMember,
+        familyMembers,
         userId: req.user!.userId,
         familyId,
         requestAlternatives,
@@ -153,6 +241,7 @@ agentRouter.post('/agent/analyze', requireAuth, async (req: AuthenticatedRequest
         taskType: 'ocr_analysis',
         providedProduct: product,
         familyMember,
+        familyMembers,
         userId: req.user!.userId,
         familyId,
         requestAlternatives,
@@ -178,6 +267,7 @@ agentRouter.post('/agent/analyze', requireAuth, async (req: AuthenticatedRequest
       taskType: 'manual_analysis',
       providedProduct: product,
       familyMember,
+      familyMembers,
       userId: req.user!.userId,
       familyId,
       requestAlternatives,
@@ -203,23 +293,14 @@ agentRouter.post('/agent/chat', requireAuth, async (req: AuthenticatedRequest, r
       return;
     }
 
-    const memberCheck = await resolveAuthorizedMember(
-      req.body?.familyMemberId,
-      req.user!.userId,
-      res,
-      'Selected family member is not authorized for this account.'
-    );
-    if (!memberCheck.ok) return;
-    const familyMember = memberCheck.member;
-
-    const familyCheck = await resolveAuthorizedFamilyId(
-      req.body?.familyId,
-      familyMember,
-      req.user!.userId,
-      res
-    );
-    if (!familyCheck.ok) return;
-    const familyId = familyCheck.familyId;
+    const memberCheck = await resolveAuthorizedMembers(req.body, req.user!.userId);
+    if (memberCheck.ok === false) {
+      res.status(memberCheck.statusCode).json({ error: memberCheck.error });
+      return;
+    }
+    const familyMember = memberCheck.members[0] ?? null;
+    const familyMembers = memberCheck.members;
+    const familyId = memberCheck.familyId;
 
     const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
     const history: AgentChatMessage[] = rawHistory
@@ -259,6 +340,7 @@ agentRouter.post('/agent/chat', requireAuth, async (req: AuthenticatedRequest, r
       history,
       providedProduct,
       familyMember,
+      familyMembers,
       userId: req.user!.userId,
       familyId,
       requestAlternatives: Boolean(req.body?.requestAlternatives),
@@ -291,30 +373,27 @@ agentRouter.post('/agent/alternatives', requireAuth, async (req: AuthenticatedRe
       return;
     }
 
-    const memberCheck = await resolveAuthorizedMember(
-      req.body?.familyMemberId,
-      req.user!.userId,
-      res,
-      'Unauthorized family member selection.'
-    );
-    if (!memberCheck.ok) return;
-    const familyMember = memberCheck.member;
+    const memberCheck = await resolveAuthorizedMembers(req.body, req.user!.userId);
+    if (memberCheck.ok === false) {
+      res.status(memberCheck.statusCode).json({ error: memberCheck.error });
+      return;
+    }
 
     const customQuery = sanitizeString(req.body?.query, 80);
-    const query = customQuery.length >= 2 ? customQuery : deriveAlternativeSearchTerms(product);
-    const searchRes = await searchOpenFoodFactsProducts(query, {
-      categoryTag: product.category,
-      pageSize: 24,
-    });
-
-    const alternatives = evaluateAlternativeCandidates(
+    const relaxHealthComparison = Boolean(req.body?.relaxHealthComparison);
+    const ignoreProfileFilters = Boolean(req.body?.ignoreProfileFilters);
+    const { alternatives, error } = await findAndEvaluateAlternatives(
       product,
-      searchRes.products,
-      familyMember,
-      searchRes.queryUsed
+      memberCheck.members,
+      {
+        customQuery,
+        relaxHealthComparison,
+        ignoreProfileFilters,
+        pageSize: 24,
+      }
     );
 
-    res.json({ alternatives, error: searchRes.error || null });
+    res.json({ alternatives, error });
   } catch (err) {
     console.error('Error fetching alternatives:', err);
     const msg = err instanceof Error ? err.message : 'Unable to retrieve alternative recommendations.';
@@ -347,22 +426,15 @@ agentRouter.post('/agent/compare', requireAuth, async (req: AuthenticatedRequest
       return;
     }
 
-    const memberCheck = await resolveAuthorizedMember(
-      req.body?.familyMemberId,
-      req.user!.userId,
-      res,
-      'Unauthorized family member selection.'
-    );
-    if (!memberCheck.ok) return;
-    const familyMember = memberCheck.member;
-
-    let familyId: string | null = familyMember?.familyId ?? null;
-    if (!familyId) {
-      const userFamilies = await db.families.listByUser(req.user!.userId);
-      familyId = userFamilies[0]?.id ?? null;
+    const memberCheck = await resolveAuthorizedMembers(req.body, req.user!.userId);
+    if (memberCheck.ok === false) {
+      res.status(memberCheck.statusCode).json({ error: memberCheck.error });
+      return;
     }
+    const familyMembers = memberCheck.members;
+    const familyId = memberCheck.familyId;
 
-    const comparison = await runFoodComparisonAgent(products, familyMember, {
+    const comparison = await runFoodComparisonAgent(products, familyMembers, {
       userId: req.user!.userId,
       familyId,
     });

@@ -1,14 +1,100 @@
 /**
- * Family member dietary profile routes (`/family-members`, `/family-members/:id`) with allergy and preference fields.
+ * Family member dietary profile routes (`/family-members`, `/family-members/:id`) with
+ * allergy, restriction, health condition, `autoAdded` provenance, and notes fields.
  * Mounted on `apiRouter` in `server/routes/index.ts` and called by `src/services/api.ts`.
- * Depends on `requireAuth` (`server/middleware/auth.ts`), `server/db/store.ts`, and `server/utils/sanitize.ts`.
+ * Depends on `requireAuth`, `server/db/store.ts`, `server/services/conditions.ts`, and `server/utils/sanitize.ts`.
  */
 import { Router, type Response } from 'express';
 import { db } from '../db/store.ts';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.ts';
-import { sanitizeOptionalNumber, sanitizeString, sanitizeStringArray } from '../utils/sanitize.ts';
+import { getAllHealthConditions } from '../services/conditions.ts';
+import {
+  sanitizeAutoAddedRecord,
+  sanitizeConditionIds,
+  sanitizeOptionalNumber,
+  sanitizeString,
+  sanitizeStringArray,
+} from '../utils/sanitize.ts';
 
 export const familyMembersRouter = Router();
+
+const VALID_CONDITION_ID_SET = new Set(getAllHealthConditions().map((c) => c.id));
+
+export type ParsedMemberPayload =
+  | {
+      ok: true;
+      data: {
+        name: string;
+        age: number | null;
+        allergies: string[];
+        dietaryRestrictions: string[];
+        foodsToAvoid: string[];
+        nutritionalPreferences: string[];
+        conditions: string[];
+        autoAdded: Record<string, string[]>;
+        notes: string;
+        hasConditionsField: boolean;
+        hasAutoAddedField: boolean;
+        hasNotesField: boolean;
+      };
+    }
+  | { ok: false; statusCode: 400; error: string };
+
+/**
+ * Validates and sanitizes a family member create/update request body, rejecting missing
+ * names, malformed condition arrays, or unknown condition IDs against `healthConditions.json`.
+ *
+ * @param rawBody - Untrusted request body object.
+ * @returns Validated member fields or a 400 error descriptor.
+ */
+export function parseAndValidateMemberBody(rawBody: unknown): ParsedMemberPayload {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, unknown>;
+  const name = sanitizeString(body.name, 80);
+  if (!name || name.length < 1) {
+    return { ok: false, statusCode: 400, error: 'Family member name is required.' };
+  }
+
+  const { valid: conditions, unknown, invalidFormat } = sanitizeConditionIds(
+    body.conditions,
+    VALID_CONDITION_ID_SET
+  );
+  if (invalidFormat) {
+    return { ok: false, statusCode: 400, error: 'conditions must be an array of condition IDs.' };
+  }
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: `Unknown health condition ID(s): ${unknown.join(', ')}`,
+    };
+  }
+
+  const age = sanitizeOptionalNumber(body.age, 0, 130);
+  const allergies = sanitizeStringArray(body.allergies);
+  const dietaryRestrictions = sanitizeStringArray(body.dietaryRestrictions);
+  const foodsToAvoid = sanitizeStringArray(body.foodsToAvoid);
+  const nutritionalPreferences = sanitizeStringArray(body.nutritionalPreferences);
+  const autoAdded = sanitizeAutoAddedRecord(body.autoAdded, VALID_CONDITION_ID_SET);
+  const notes = sanitizeString(body.notes, 300);
+
+  return {
+    ok: true,
+    data: {
+      name,
+      age: age !== null ? Math.round(age) : null,
+      allergies,
+      dietaryRestrictions,
+      foodsToAvoid,
+      nutritionalPreferences,
+      conditions,
+      autoAdded,
+      notes,
+      hasConditionsField: 'conditions' in body,
+      hasAutoAddedField: 'autoAdded' in body,
+      hasNotesField: 'notes' in body,
+    },
+  };
+}
 
 /**
  * GET /api/family-members — Protected route (`requireAuth`).
@@ -30,15 +116,9 @@ familyMembersRouter.get('/family-members', requireAuth, async (req: Authenticate
 familyMembersRouter.post('/family-members', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const familyId = sanitizeString(req.body?.familyId, 40);
-    const name = sanitizeString(req.body?.name, 80);
-    const age = sanitizeOptionalNumber(req.body?.age, 0, 130);
-    const allergies = sanitizeStringArray(req.body?.allergies);
-    const dietaryRestrictions = sanitizeStringArray(req.body?.dietaryRestrictions);
-    const foodsToAvoid = sanitizeStringArray(req.body?.foodsToAvoid);
-    const nutritionalPreferences = sanitizeStringArray(req.body?.nutritionalPreferences);
-
-    if (!name || name.length < 1) {
-      res.status(400).json({ error: 'Family member name is required.' });
+    const parsed = parseAndValidateMemberBody(req.body);
+    if (parsed.ok === false) {
+      res.status(parsed.statusCode).json({ error: parsed.error });
       return;
     }
 
@@ -51,12 +131,15 @@ familyMembersRouter.post('/family-members', requireAuth, async (req: Authenticat
     const member = await db.familyMembers.create({
       familyId: ownedFamily.id,
       userId: req.user!.userId,
-      name,
-      age: age !== null ? Math.round(age) : null,
-      allergies,
-      dietaryRestrictions,
-      foodsToAvoid,
-      nutritionalPreferences,
+      name: parsed.data.name,
+      age: parsed.data.age,
+      allergies: parsed.data.allergies,
+      dietaryRestrictions: parsed.data.dietaryRestrictions,
+      foodsToAvoid: parsed.data.foodsToAvoid,
+      nutritionalPreferences: parsed.data.nutritionalPreferences,
+      conditions: parsed.data.conditions,
+      autoAdded: parsed.data.autoAdded,
+      notes: parsed.data.notes,
     });
 
     res.status(201).json({ member });
@@ -71,20 +154,22 @@ familyMembersRouter.post('/family-members', requireAuth, async (req: Authenticat
  */
 familyMembersRouter.put('/family-members/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const name = sanitizeString(req.body?.name, 80);
-    if (!name) {
-      res.status(400).json({ error: 'Family member name is required.' });
+    const parsed = parseAndValidateMemberBody(req.body);
+    if (parsed.ok === false) {
+      res.status(parsed.statusCode).json({ error: parsed.error });
       return;
     }
 
-    const age = sanitizeOptionalNumber(req.body?.age, 0, 130);
     const updates = {
-      name,
-      age: age !== null ? Math.round(age) : null,
-      allergies: sanitizeStringArray(req.body?.allergies),
-      dietaryRestrictions: sanitizeStringArray(req.body?.dietaryRestrictions),
-      foodsToAvoid: sanitizeStringArray(req.body?.foodsToAvoid),
-      nutritionalPreferences: sanitizeStringArray(req.body?.nutritionalPreferences),
+      name: parsed.data.name,
+      age: parsed.data.age,
+      allergies: parsed.data.allergies,
+      dietaryRestrictions: parsed.data.dietaryRestrictions,
+      foodsToAvoid: parsed.data.foodsToAvoid,
+      nutritionalPreferences: parsed.data.nutritionalPreferences,
+      ...(parsed.data.hasConditionsField ? { conditions: parsed.data.conditions } : {}),
+      ...(parsed.data.hasAutoAddedField ? { autoAdded: parsed.data.autoAdded } : {}),
+      ...(parsed.data.hasNotesField ? { notes: parsed.data.notes } : {}),
     };
 
     const updated = await db.familyMembers.updateOwned(req.params.id, req.user!.userId, updates);

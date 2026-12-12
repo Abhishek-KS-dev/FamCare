@@ -42,6 +42,7 @@ export { parseNaturalLanguageInput };
 
 interface ManualEntrySectionProps {
   selectedMember: FamilyMemberRecord | null;
+  selectedMemberIds?: string[];
   onAnalysisComplete: (report: AgentAnalysisReport) => void;
 }
 
@@ -53,7 +54,17 @@ interface ManualEntrySectionProps {
  * @param props - Active `selectedMember` and `onAnalysisComplete` callback.
  * @returns JSX element for Manual Food Entry.
  */
-export function ManualEntrySection({ selectedMember, onAnalysisComplete }: ManualEntrySectionProps) {
+export function ManualEntrySection({
+  selectedMember,
+  selectedMemberIds,
+  onAnalysisComplete,
+}: ManualEntrySectionProps) {
+  const effectiveMemberIds =
+    selectedMemberIds !== undefined
+      ? selectedMemberIds
+      : selectedMember
+        ? [selectedMember.id]
+        : [];
   const [activeTab, setActiveTab] = useState<'guided' | 'quick'>('guided');
 
   // Step 1: Basic Information
@@ -291,7 +302,9 @@ export function ManualEntrySection({ selectedMember, onAnalysisComplete }: Manua
 
   const {
     isSupported: speechSupported,
+    voiceMode,
     isListening,
+    isTranscribing,
     interimTranscript,
     permissionDenied,
     speechError,
@@ -434,7 +447,8 @@ export function ManualEntrySection({ selectedMember, onAnalysisComplete }: Manua
     try {
       const { report } = await api.analyzeWithAgent({
         taskType: 'manual_analysis',
-        familyMemberId: selectedMember?.id ?? null,
+        familyMemberId: effectiveMemberIds[0] ?? null,
+        memberIds: effectiveMemberIds,
         requestAlternatives: false,
         rawEntryText: rawEntryText || null,
         product: {
@@ -736,7 +750,8 @@ export function ManualEntrySection({ selectedMember, onAnalysisComplete }: Manua
       try {
         const { report } = await api.analyzeWithAgent({
           taskType: matched?.barcode ? 'barcode_analysis' : 'manual_analysis',
-          familyMemberId: selectedMember?.id ?? null,
+          familyMemberId: effectiveMemberIds[0] ?? null,
+          memberIds: effectiveMemberIds,
           requestAlternatives: false,
           rawEntryText: onlyItem.rawText,
           product: matched
@@ -896,7 +911,9 @@ export function ManualEntrySection({ selectedMember, onAnalysisComplete }: Manua
               truncated={quickTruncated}
               parseStatusMessage={quickStatusMessage}
               speechSupported={speechSupported}
+              voiceMode={voiceMode}
               isListening={isListening}
+              isTranscribing={isTranscribing}
               permissionDenied={permissionDenied}
               speechError={speechError}
               languageFallbackHint={languageFallbackHint}
@@ -912,7 +929,9 @@ export function ManualEntrySection({ selectedMember, onAnalysisComplete }: Manua
                 clearLanguageFallbackHint();
                 handleChangeSpeechLanguage(lang);
               }}
-              onStartListening={startListening}
+              onStartListening={() => {
+                void startListening();
+              }}
               onStopListening={stopListening}
               onClearAll={handleClearReviewList}
               onUndoVoiceCommand={handleUndoVoiceCommand}
