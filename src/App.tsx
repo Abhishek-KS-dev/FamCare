@@ -745,7 +745,9 @@ export default function App() {
                 <ManualEntrySection
                   selectedMember={selectedMember}
                   selectedMemberIds={selectedMemberIds}
+                  activeFamilyId={activeFamilyId}
                   onAnalysisComplete={handleAnalysisComplete}
+                  onPurchaseSaved={() => loadFamilyScopedData(activeFamilyId, budgetMonth)}
                 />
               )}
 

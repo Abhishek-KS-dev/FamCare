@@ -4,9 +4,20 @@
  * swapping matched IFCT / Indian Dish / Open Food Facts candidates via dropdown, highlighting
  * low-confidence/unmatched `needsReview` rows, removing rows, and adding custom items.
  */
-import { AlertTriangle, CheckCircle2, Edit2, Plus, ShoppingBag, Sparkles, Trash2 } from 'lucide-react';
-import { useState } from 'react';
-import type { QuickParseItem, QuickParseMatchedSource } from '../../services/api.ts';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Edit2,
+  Loader2,
+  Plus,
+  ShieldAlert,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { AgentAnalysisReport, QuickParseItem, QuickParseMatchedSource } from '../../services/api.ts';
+import type { BulkAnalyzeSummary } from './bulkAnalyzeHelpers.ts';
 import { ALLOWED_UNITS } from './constants.ts';
 
 interface QuickTextReviewTableProps {
@@ -25,6 +36,14 @@ interface QuickTextReviewTableProps {
   onEditInGuided: (item: QuickParseItem) => void;
   onAnalyzeAll: (logPurchases: boolean) => void;
   onClearAll: () => void;
+  pricesById?: Record<string, string>;
+  onChangeItemPrice?: (id: string, price: string) => void;
+  bulkProgress?: { current: number; total: number; name: string } | null;
+  bulkSummary?: BulkAnalyzeSummary | null;
+  bulkActionError?: string | null;
+  noMemberSelected?: boolean;
+  hasFamily?: boolean;
+  onOpenReport?: (report: AgentAnalysisReport) => void;
 }
 
 /**
@@ -79,10 +98,25 @@ export function QuickTextReviewTable({
   onEditInGuided,
   onAnalyzeAll,
   onClearAll,
+  pricesById = {},
+  onChangeItemPrice,
+  bulkProgress = null,
+  bulkSummary = null,
+  bulkActionError = null,
+  noMemberSelected = false,
+  hasFamily = true,
+  onOpenReport,
 }: QuickTextReviewTableProps) {
   const [newName, setNewName] = useState('');
   const [newQty, setNewQty] = useState('1');
   const [newUnit, setNewUnit] = useState('pcs');
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (bulkSummary && resultsRef.current) {
+      resultsRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [bulkSummary]);
 
   const reviewCount = items.filter((item) => item.needsReview).length;
 
@@ -96,7 +130,7 @@ export function QuickTextReviewTable({
   };
 
   return (
-    <div className="mt-5 space-y-4">
+    <div className="mt-5 space-y-4 pb-20 sm:pb-2">
       {/* Accessible live status banner */}
       <div
         role="status"
@@ -225,6 +259,19 @@ export function QuickTextReviewTable({
                       </option>
                     ))}
                   </select>
+                  {onChangeItemPrice && (
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={pricesById[item.id] ?? ''}
+                      disabled={analyzing}
+                      placeholder="Price"
+                      aria-label={`Optional price for ${item.parsed.name || `item ${idx + 1}`}`}
+                      onChange={(e) => onChangeItemPrice(item.id, e.target.value)}
+                      className="input w-20 py-1.5 px-2 text-xs font-mono tabular-nums"
+                    />
+                  )}
                 </div>
 
                 {/* Dataset Match & Swap Alternative */}
@@ -371,30 +418,156 @@ export function QuickTextReviewTable({
       </div>
 
       {/* Action Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--color-surface-200)]">
-        <p className="text-xs text-[var(--color-surface-500)]">
-          Unmatched items stay labeled as having no dataset nutrition data.
-        </p>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => onAnalyzeAll(false)}
-            disabled={analyzing || items.length === 0}
-            className="btn-primary text-xs py-2 px-4"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Analyze all ({items.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onAnalyzeAll(true)}
-            disabled={analyzing || items.length === 0}
-            className="btn-secondary text-xs py-2 px-4"
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            <span>Analyze + log purchases</span>
-          </button>
+      <div className="space-y-3 pt-2 border-t border-[var(--color-surface-200)]">
+        {noMemberSelected && (
+          <p className="text-xs font-medium text-[var(--color-surface-600)] bg-[var(--color-surface-50)] border border-[var(--color-surface-200)] rounded-xl px-3 py-2">
+            No family member selected — showing general nutrition only (purchases log as Shared Household).
+          </p>
+        )}
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs text-[var(--color-surface-500)]">
+            Unmatched items stay labeled as having no dataset nutrition data. Empty prices log as 0.
+          </p>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onAnalyzeAll(false)}
+              disabled={analyzing || items.length === 0}
+              className="btn-primary text-xs py-2.5 px-4 min-h-[44px] w-full sm:w-auto justify-center"
+            >
+              {analyzing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              <span>{analyzing ? 'Analyzing...' : `Analyze all (${items.length})`}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onAnalyzeAll(true)}
+              disabled={analyzing || items.length === 0 || !hasFamily}
+              className="btn-secondary text-xs py-2.5 px-4 min-h-[44px] w-full sm:w-auto justify-center"
+            >
+              {analyzing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <ShoppingBag className="w-3.5 h-3.5" />
+              )}
+              <span>Analyze + log purchases</span>
+            </button>
+          </div>
         </div>
+
+        {/* Live Progress Indicator */}
+        {bulkProgress && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--color-primary-50)] border border-[var(--color-primary-200)] text-xs text-[var(--color-primary-900)] font-medium"
+          >
+            <Loader2 className="w-4 h-4 animate-spin text-[var(--color-primary-700)] shrink-0" />
+            <span>
+              Analyzing {bulkProgress.current} of {bulkProgress.total}: {bulkProgress.name}...
+            </span>
+          </div>
+        )}
+
+        {/* Error Summary Near Buttons */}
+        {bulkActionError && (
+          <div
+            role="alert"
+            className="px-3.5 py-2.5 rounded-xl bg-[var(--color-danger-50)] border border-[var(--color-danger-200)] text-xs text-[var(--color-danger-700)] flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{bulkActionError}</span>
+          </div>
+        )}
+
+        {/* Bulk Results List */}
+        {bulkSummary && (
+          <div ref={resultsRef} className="space-y-2.5 pt-1" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--color-success-50)] border border-[var(--color-success-200)] text-xs text-[var(--color-success-900)]">
+              <span className="font-semibold">
+                Analyzed {bulkSummary.succeededCount} of {bulkSummary.results.length} item(s)
+                {bulkSummary.generalNutritionOnly ? ' (general nutrition mode)' : ''}
+              </span>
+              {bulkSummary.loggedCount > 0 && (
+                <span className="badge badge-success text-[11px] font-bold">
+                  Logged {bulkSummary.loggedCount} purchase{bulkSummary.loggedCount === 1 ? '' : 's'}
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {bulkSummary.results.map((res) => {
+                const status = res.report?.familyCompatibility?.status;
+                return (
+                  <div
+                    key={res.itemId}
+                    className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                      !res.ok
+                        ? 'bg-[var(--color-danger-50)] border-[var(--color-danger-200)]'
+                        : status === 'CONFLICT'
+                          ? 'bg-[var(--color-danger-50)]/60 border-[var(--color-danger-200)]'
+                          : 'bg-white border-[var(--color-surface-200)]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {!res.ok || status === 'CONFLICT' ? (
+                          <ShieldAlert className="w-4 h-4 text-[var(--color-danger-700)] shrink-0" />
+                        ) : status === 'CAUTION_INCOMPLETE_DATA' ? (
+                          <AlertTriangle className="w-4 h-4 text-[var(--color-warning-700)] shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4 text-[var(--color-success-700)] shrink-0" />
+                        )}
+                        <span className="font-bold text-[var(--color-surface-900)] truncate">
+                          {res.displayName}
+                        </span>
+                        {res.quantityLabel && (
+                          <span className="text-[11px] text-[var(--color-surface-500)]">
+                            ({res.quantityLabel})
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {res.purchaseLogged && (
+                          <span className="badge badge-success text-[10px]">Purchase logged</span>
+                        )}
+                        {res.purchaseError && (
+                          <span className="badge badge-danger text-[10px]">
+                            Purchase error: {res.purchaseError}
+                          </span>
+                        )}
+                        {res.report && onOpenReport && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenReport(res.report!)}
+                            className="text-[11px] font-semibold text-[var(--color-primary-700)] hover:underline cursor-pointer"
+                          >
+                            View report
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {res.error ? (
+                      <p className="text-[11px] text-[var(--color-danger-700)]">{res.error}</p>
+                    ) : (
+                      res.report?.agentSummary && (
+                        <p className="text-[11px] text-[var(--color-surface-700)] leading-relaxed">
+                          {res.report.agentSummary}
+                        </p>
+                      )
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

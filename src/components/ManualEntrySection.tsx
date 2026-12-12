@@ -33,6 +33,10 @@ import {
 import { GuidedEntryForm } from './manual-entry/GuidedEntryForm.tsx';
 import { inferCategoryFromName, parseNaturalLanguageInput } from './manual-entry/naturalLanguage.ts';
 import { QuickTextPanel, type VoiceToastState } from './manual-entry/QuickTextPanel.tsx';
+import {
+  runBulkAnalyzeAndLog,
+  type BulkAnalyzeSummary,
+} from './manual-entry/bulkAnalyzeHelpers.ts';
 import { TemplatesSidebar } from './manual-entry/TemplatesSidebar.tsx';
 import { useManualEntrySearch } from './manual-entry/useManualEntrySearch.ts';
 import { useSpeechRecognition } from './manual-entry/useSpeechRecognition.ts';
@@ -43,7 +47,9 @@ export { parseNaturalLanguageInput };
 interface ManualEntrySectionProps {
   selectedMember: FamilyMemberRecord | null;
   selectedMemberIds?: string[];
+  activeFamilyId?: string;
   onAnalysisComplete: (report: AgentAnalysisReport) => void;
+  onPurchaseSaved?: () => Promise<void>;
 }
 
 /**
@@ -57,7 +63,9 @@ interface ManualEntrySectionProps {
 export function ManualEntrySection({
   selectedMember,
   selectedMemberIds,
+  activeFamilyId = '',
   onAnalysisComplete,
+  onPurchaseSaved,
 }: ManualEntrySectionProps) {
   const effectiveMemberIds =
     selectedMemberIds !== undefined
@@ -89,6 +97,14 @@ export function ManualEntrySection({
   const [quickTruncated, setQuickTruncated] = useState(false);
   const [quickStatusMessage, setQuickStatusMessage] = useState('');
   const [quickInfoNotice, setQuickInfoNotice] = useState<string | null>(null);
+  const [pricesById, setPricesById] = useState<Record<string, string>>({});
+  const [bulkProgress, setBulkProgress] = useState<{
+    current: number;
+    total: number;
+    name: string;
+  } | null>(null);
+  const [bulkSummary, setBulkSummary] = useState<BulkAnalyzeSummary | null>(null);
+  const [bulkActionError, setBulkActionError] = useState<string | null>(null);
   const [speechLanguage, setSpeechLanguage] = useState<SpeechLanguageCode>(() => {
     try {
       const saved = window.localStorage.getItem(SPEECH_LANGUAGE_STORAGE_KEY);
@@ -733,56 +749,57 @@ export function ManualEntrySection({
     setQuickTruncated(false);
     setQuickStatusMessage('');
     setQuickInfoNotice(null);
+    setPricesById({});
+    setBulkProgress(null);
+    setBulkSummary(null);
+    setBulkActionError(null);
     setVoiceToast(null);
     setError(null);
   };
 
   const handleAnalyzeAllReviewItems = async (logPurchases: boolean) => {
-    if (reviewItems.length === 0) return;
+    if (reviewItems.length === 0 || analyzing) return;
     setError(null);
     setQuickInfoNotice(null);
+    setBulkActionError(null);
+    setBulkSummary(null);
+    setAnalyzing(true);
+    setBulkProgress({ current: 1, total: reviewItems.length, name: reviewItems[0].parsed.name || 'Item 1' });
 
-    if (reviewItems.length === 1 && !logPurchases) {
-      const onlyItem = reviewItems[0];
-      const matched = onlyItem.match.product;
-      const quantityStr = `${onlyItem.parsed.quantityValue} ${onlyItem.parsed.unit}`.trim();
-      setAnalyzing(true);
-      try {
-        const { report } = await api.analyzeWithAgent({
-          taskType: matched?.barcode ? 'barcode_analysis' : 'manual_analysis',
-          familyMemberId: effectiveMemberIds[0] ?? null,
-          memberIds: effectiveMemberIds,
-          requestAlternatives: false,
-          rawEntryText: onlyItem.rawText,
-          product: matched
-            ? {
-                ...matched,
-                name: onlyItem.parsed.name.trim() || matched.name,
-                quantity: quantityStr || matched.quantity,
-              }
-            : {
-                name: onlyItem.parsed.name.trim() || 'Food Item',
-                brand: null,
-                category: onlyItem.parsed.category || 'Other Unpackaged Food',
-                quantity: quantityStr || null,
-                ingredientsText: onlyItem.parsed.name.trim() || 'Food Item',
-                source: 'manual_entry',
-              },
-        });
-        onAnalysisComplete(report);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to analyze item.');
-      } finally {
-        setAnalyzing(false);
+    try {
+      const summary = await runBulkAnalyzeAndLog({
+        items: reviewItems,
+        memberIds: effectiveMemberIds,
+        logPurchases,
+        familyId: activeFamilyId,
+        pricesById,
+        analyzeFn: (payload) => api.analyzeWithAgent(payload),
+        createPurchaseFn: logPurchases ? (payload) => api.createPurchase(payload) : undefined,
+        onProgress: (current, total, currentName) => {
+          setBulkProgress({ current, total, name: currentName });
+        },
+      });
+
+      setBulkSummary(summary);
+      if (logPurchases && summary.loggedCount > 0) {
+        await onPurchaseSaved?.();
       }
-      return;
-    }
 
-    setQuickInfoNotice(
-      logPurchases
-        ? 'Multi-item bulk analysis and purchase logging will be wired in Step 6.'
-        : `Ready for bulk analysis across all ${reviewItems.length} reviewed items (wired in Step 6).`
-    );
+      if (summary.failedCount > 0) {
+        setBulkActionError(
+          `${summary.failedCount} of ${reviewItems.length} item(s) failed to analyze. See per-item details below.`
+        );
+      }
+
+      if (reviewItems.length === 1 && !logPurchases && summary.results[0]?.report) {
+        onAnalysisComplete(summary.results[0].report);
+      }
+    } catch (err) {
+      setBulkActionError(err instanceof Error ? err.message : 'Unable to complete bulk analysis.');
+    } finally {
+      setBulkProgress(null);
+      setAnalyzing(false);
+    }
   };
 
   // Click on Template item: HARD RULE - NEVER PRE-FILL NUTRITION VALUES
@@ -942,6 +959,16 @@ export function ManualEntrySection({
               onAddItem={handleAddReviewItem}
               onEditInGuided={handleEditReviewItemInGuided}
               onAnalyzeAll={(logPurchases) => void handleAnalyzeAllReviewItems(logPurchases)}
+              pricesById={pricesById}
+              onChangeItemPrice={(id, price) =>
+                setPricesById((prev) => ({ ...prev, [id]: price }))
+              }
+              bulkProgress={bulkProgress}
+              bulkSummary={bulkSummary}
+              bulkActionError={bulkActionError}
+              noMemberSelected={effectiveMemberIds.length === 0}
+              hasFamily={Boolean(activeFamilyId)}
+              onOpenReport={onAnalysisComplete}
             />
           ) : (
             <GuidedEntryForm

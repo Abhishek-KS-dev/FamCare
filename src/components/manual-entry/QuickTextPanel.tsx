@@ -15,7 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import type { QuickParseItem } from '../../services/api.ts';
+import type { AgentAnalysisReport, QuickParseItem } from '../../services/api.ts';
+import type { BulkAnalyzeSummary } from './bulkAnalyzeHelpers.ts';
 import { QuickTextReviewTable } from './QuickTextReviewTable.tsx';
 import {
   SPEECH_LANGUAGES,
@@ -66,6 +67,14 @@ interface QuickTextPanelProps {
   onAddItem: (name: string, quantityValue: string, unit: string) => void;
   onEditInGuided: (item: QuickParseItem) => void;
   onAnalyzeAll: (logPurchases: boolean) => void;
+  pricesById?: Record<string, string>;
+  onChangeItemPrice?: (id: string, price: string) => void;
+  bulkProgress?: { current: number; total: number; name: string } | null;
+  bulkSummary?: BulkAnalyzeSummary | null;
+  bulkActionError?: string | null;
+  noMemberSelected?: boolean;
+  hasFamily?: boolean;
+  onOpenReport?: (report: AgentAnalysisReport) => void;
 }
 
 /**
@@ -110,6 +119,14 @@ export function QuickTextPanel({
   onAddItem,
   onEditInGuided,
   onAnalyzeAll,
+  pricesById = {},
+  onChangeItemPrice,
+  bulkProgress = null,
+  bulkSummary = null,
+  bulkActionError = null,
+  noMemberSelected = false,
+  hasFamily = true,
+  onOpenReport,
 }: QuickTextPanelProps) {
   const [showMicHelp, setShowMicHelp] = useState(false);
   return (
@@ -394,6 +411,14 @@ export function QuickTextPanel({
             onEditInGuided={onEditInGuided}
             onAnalyzeAll={onAnalyzeAll}
             onClearAll={onClearAll}
+            pricesById={pricesById}
+            onChangeItemPrice={onChangeItemPrice}
+            bulkProgress={bulkProgress}
+            bulkSummary={bulkSummary}
+            bulkActionError={bulkActionError}
+            noMemberSelected={noMemberSelected}
+            hasFamily={hasFamily}
+            onOpenReport={onOpenReport}
           />
         )}
       </div>
