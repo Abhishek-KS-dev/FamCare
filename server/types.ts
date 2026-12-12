@@ -32,6 +32,7 @@ export interface ProductData {
   nutriments: ProductNutriments;
   source: ProductSource;
   verifiedByUser?: boolean;
+  selectedFromDropdown?: boolean;
   userPrice?: number | null;
   missingFields: string[];
   offUrl?: string | null;
@@ -124,8 +125,110 @@ export interface AgentToolLog {
   status: 'success' | 'warning' | 'error';
 }
 
+export interface ClarificationRequest {
+  question: string;
+  options: string[];
+  missingInfo?: string | null;
+  reason: string;
+}
+
+export interface AgentVerificationResult {
+  passed: boolean;
+  issues: string[];
+}
+
+export interface AgentRunStats {
+  totalDurationMs: number;
+  turnsUsed: number;
+  geminiCallsCount: number;
+  toolCallsCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export type AgentMemoryKind = 'preference' | 'rejection' | 'note';
+
+export interface AgentMemoryRecord {
+  id: string;
+  userId: string;
+  familyId: string;
+  kind: AgentMemoryKind;
+  content: string;
+  productRef: string | null;
+  createdAt: string;
+}
+
+export interface AgentChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export type PendingActionType = 'log_purchase' | 'add_to_shopping_list';
+export type PendingActionStatus = 'pending' | 'confirmed' | 'rejected';
+
+export interface PendingActionRecord {
+  id: string;
+  userId: string;
+  familyId: string;
+  type: PendingActionType;
+  status: PendingActionStatus;
+  title: string;
+  description: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface ShoppingListItemRecord {
+  id: string;
+  userId: string;
+  familyId: string;
+  name: string;
+  category: string;
+  quantity: string;
+  estimatedPrice: number | null;
+  barcode: string | null;
+  notes: string | null;
+  checked: boolean;
+  createdAt: string;
+}
+
+export interface BudgetWatchStatus {
+  month: string;
+  currency: string;
+  budgetLimit: number | null;
+  totalSpent: number;
+  remainingBudget: number | null;
+  projectedSpend: number | null;
+  percentUsed: number | null;
+  warningLevel: 'ok' | 'projected_over' | 'exceeded' | 'no_limit';
+  message: string | null;
+}
+
+export interface WeeklyPlanReport {
+  orchestrationMode: 'gemini_agent' | 'deterministic_fallback';
+  modelUsed: string | null;
+  geminiUnavailableReason?: string | null;
+  familyId: string;
+  budgetWatch: BudgetWatchStatus;
+  excludedForSafetyCount: number;
+  meals: Array<{ day: string; suggestions: string[] }>;
+  shoppingSuggestions: Array<{
+    name: string;
+    category: string;
+    quantity: string;
+    estimatedCost: number | null;
+    reason: string;
+  }>;
+  pendingActions: PendingActionRecord[];
+  summary: string;
+  executionLogs: AgentToolLog[];
+  timestamp: string;
+}
+
 export interface AgentAnalysisReport {
-  taskType: 'barcode_analysis' | 'ocr_analysis' | 'manual_analysis';
+  taskType: 'barcode_analysis' | 'ocr_analysis' | 'manual_analysis' | 'compare_products' | 'chat';
   orchestrationMode: 'gemini_agent' | 'deterministic_fallback';
   modelUsed: string | null;
   geminiUnavailableReason?: string | null;
@@ -135,8 +238,17 @@ export interface AgentAnalysisReport {
   nutritionalAnalysis: NutritionalAnalysisResult | null;
   familyCompatibility: FamilyCompatibilityResult | null;
   alternatives: AlternativeSearchResult | null;
+  comparisonItems?: ProductComparisonItem[];
+  keyDifferences?: string[];
   needsOcrOrManualFallback: boolean;
   needsManualCorrection: boolean;
+  clarificationRequest?: ClarificationRequest | null;
+  plan?: string[];
+  reflections?: string[];
+  verification?: AgentVerificationResult;
+  pendingActions?: PendingActionRecord[];
+  budgetWatch?: BudgetWatchStatus | null;
+  agentStats?: AgentRunStats;
   missingInformationWarnings: string[];
   agentSummary: string;
   executionLogs: AgentToolLog[];
@@ -158,6 +270,10 @@ export interface AgentComparisonReport {
   memberName: string | null;
   items: ProductComparisonItem[];
   keyDifferences: string[];
+  plan?: string[];
+  reflections?: string[];
+  verification?: AgentVerificationResult;
+  agentStats?: AgentRunStats;
   agentSummary: string;
   executionLogs: AgentToolLog[];
   timestamp: string;
@@ -229,4 +345,42 @@ export interface MonthlyBudgetRecord {
   currency: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type QuickParseMatchedSource = 'ifct_2017' | 'prepared_dish_db' | 'open_food_facts' | 'none';
+
+export interface QuickParseParsedItem {
+  name: string;
+  englishName: string;
+  quantityValue: string;
+  unit: string;
+  category: string;
+  isPackagedLikely: boolean;
+  confidence: number;
+}
+
+export interface QuickParseMatchCandidate {
+  source: Exclude<QuickParseMatchedSource, 'none'>;
+  product: ProductData;
+  confidence: number;
+}
+
+export interface QuickParseItem {
+  id: string;
+  rawText: string;
+  parsed: QuickParseParsedItem;
+  match: {
+    source: QuickParseMatchedSource;
+    product: ProductData | null;
+    confidence: number;
+  };
+  alternatives: QuickParseMatchCandidate[];
+  needsReview: boolean;
+}
+
+export interface QuickParseResponse {
+  items: QuickParseItem[];
+  rawText: string;
+  truncated: boolean;
+  orchestrationMode: 'gemini_agent' | 'deterministic_fallback';
 }

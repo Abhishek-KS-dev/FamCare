@@ -5,22 +5,36 @@
  */
 import type {
   AgentAnalysisReport,
+  AgentChatMessage,
   AgentComparisonReport,
   AlternativeSearchResult,
   FamilyMemberRecord,
   FamilyRecord,
   MonthlyBudgetRecord,
+  PendingActionRecord,
   ProductData,
   ProductSource,
   PurchaseRecord,
+  QuickParseItem,
+  QuickParseMatchCandidate,
+  QuickParseMatchedSource,
+  QuickParseParsedItem,
+  QuickParseResponse,
+  ShoppingListItemRecord,
+  WeeklyPlanReport,
 } from '../../server/types.ts';
 
 export type {
   AgentAnalysisReport,
+  AgentChatMessage,
   AgentComparisonReport,
+  AgentRunStats,
+  AgentVerificationResult,
   AlternativeRecommendation,
   AlternativeSearchResult,
   AgentToolLog,
+  BudgetWatchStatus,
+  ClarificationRequest,
   CompatibilityConflict,
   FamilyCompatibilityResult,
   FamilyMemberRecord,
@@ -29,11 +43,19 @@ export type {
   MonthlyBudgetRecord,
   NutrientObservation,
   NutritionalAnalysisResult,
+  PendingActionRecord,
   ProductComparisonItem,
   ProductData,
   ProductNutriments,
   ProductSource,
   PurchaseRecord,
+  QuickParseItem,
+  QuickParseMatchCandidate,
+  QuickParseMatchedSource,
+  QuickParseParsedItem,
+  QuickParseResponse,
+  ShoppingListItemRecord,
+  WeeklyPlanReport,
 } from '../../server/types.ts';
 
 export interface IFCTFoodItem {
@@ -444,6 +466,18 @@ export const api = {
     ),
 
   /**
+   * Splits a multi-item grocery string (typed or dictated) into normalized grocery items
+   * via `/api/products/quick-parse`.
+   * @param text - Natural-language list such as `"2 kg basmati rice, half a litre milk"`.
+   * @returns Parsed `{ items, rawText, truncated, orchestrationMode }`.
+   */
+  quickParse: (text: string) =>
+    apiRequest<QuickParseResponse>('/api/products/quick-parse', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+
+  /**
    * Sends a downscaled package label image to Gemini Vision OCR extraction on the server.
    * @param payload - Base64-encoded image string and image MIME type.
    * @returns Structured `{ extraction }` with visible label text, per-100g nutrients, and confidence.
@@ -500,6 +534,69 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  /**
+   * Sends a conversational follow-up question to the Food Intelligence Agent with prior turns.
+   * @param payload - Message, optional history, optional active product/member/family context.
+   * @returns Updated `{ report }` from the central agent.
+   */
+  chatWithAgent: (payload: {
+    message: string;
+    history?: AgentChatMessage[];
+    product?: Partial<ProductData> | null;
+    familyMemberId?: string | null;
+    familyId?: string | null;
+    requestAlternatives?: boolean;
+  }) =>
+    apiRequest<{ report: AgentAnalysisReport }>('/api/agent/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  /**
+   * Confirms and executes a pending write action (`log_purchase` or `add_to_shopping_list`).
+   * @param actionId - Pending action ID returned by an agent report or weekly plan.
+   * @returns Resolved `{ action, executed }`.
+   */
+  confirmAgentAction: (actionId: string) =>
+    apiRequest<{
+      action: PendingActionRecord;
+      executed: { purchase?: PurchaseRecord; shoppingListItem?: ShoppingListItemRecord };
+    }>(`/api/agent/actions/${encodeURIComponent(actionId)}/confirm`, {
+      method: 'POST',
+    }),
+
+  /**
+   * Rejects and cancels a pending agent action so no database write occurs.
+   * @param actionId - Pending action ID.
+   * @returns Resolved `{ action }` marked `'rejected'`.
+   */
+  rejectAgentAction: (actionId: string) =>
+    apiRequest<{ action: PendingActionRecord }>(
+      `/api/agent/actions/${encodeURIComponent(actionId)}/reject`,
+      { method: 'POST' }
+    ),
+
+  /**
+   * Generates a budget-conscious weekly meal and shopping plan screened against family restrictions.
+   * @param familyId - Optional owned family group ID.
+   * @returns `{ plan }` WeeklyPlanReport with budget watch and pending shopping actions.
+   */
+  planWeek: (familyId?: string) =>
+    apiRequest<{ plan: WeeklyPlanReport }>('/api/agent/plan-week', {
+      method: 'POST',
+      body: JSON.stringify(familyId ? { familyId } : {}),
+    }),
+
+  /**
+   * Lists confirmed items in the household shopping list.
+   * @param familyId - Optional family group ID filter.
+   * @returns `{ items }` ShoppingListItemRecord array.
+   */
+  getShoppingList: (familyId?: string) =>
+    apiRequest<{ items: ShoppingListItemRecord[] }>(
+      `/api/agent/shopping-list${familyId ? `?familyId=${encodeURIComponent(familyId)}` : ''}`
+    ),
 
   /**
    * Lists saved food purchases for the user, optionally scoped to one family group.

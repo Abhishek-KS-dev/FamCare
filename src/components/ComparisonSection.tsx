@@ -22,6 +22,7 @@ import {
   type ProductData,
 } from '../services/api.ts';
 import { formatCurrency } from '../utils/format.ts';
+import { ExecutionTraceCard } from './food-analysis/ExecutionTraceCard.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 
 interface ComparisonSectionProps {
@@ -479,6 +480,8 @@ export function ComparisonSection({
               />
             </div>
           </div>
+
+          <ExecutionTraceCard report={comparison} />
         </div>
       )}
     </div>

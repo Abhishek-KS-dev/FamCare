@@ -141,9 +141,90 @@ const MonthlyBudgetSchema = new Schema<IMonthlyBudgetDoc>(
   { timestamps: true }
 );
 
+export interface IAgentMemoryDoc extends Document {
+  userId: mongoose.Types.ObjectId;
+  familyId: mongoose.Types.ObjectId;
+  kind: 'preference' | 'rejection' | 'note';
+  content: string;
+  productRef: string | null;
+  createdAt: Date;
+}
+
+const AgentMemorySchema = new Schema<IAgentMemoryDoc>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    familyId: { type: Schema.Types.ObjectId, ref: 'Family', required: true, index: true },
+    kind: {
+      type: String,
+      enum: ['preference', 'rejection', 'note'],
+      required: true,
+    },
+    content: { type: String, required: true, trim: true, maxlength: 500 },
+    productRef: { type: String, default: null, trim: true, maxlength: 160 },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } }
+);
+
+export interface IPendingActionDoc extends Document {
+  userId: mongoose.Types.ObjectId;
+  familyId: mongoose.Types.ObjectId;
+  type: 'log_purchase' | 'add_to_shopping_list';
+  status: 'pending' | 'confirmed' | 'rejected';
+  title: string;
+  description: string;
+  payload: Record<string, unknown>;
+  createdAt: Date;
+  resolvedAt: Date | null;
+}
+
+const PendingActionSchema = new Schema<IPendingActionDoc>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    familyId: { type: Schema.Types.ObjectId, ref: 'Family', required: true, index: true },
+    type: { type: String, enum: ['log_purchase', 'add_to_shopping_list'], required: true },
+    status: { type: String, enum: ['pending', 'confirmed', 'rejected'], default: 'pending', index: true },
+    title: { type: String, required: true, trim: true, maxlength: 200 },
+    description: { type: String, required: true, trim: true, maxlength: 500 },
+    payload: { type: Schema.Types.Mixed, default: {} },
+    resolvedAt: { type: Date, default: null },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } }
+);
+
+export interface IShoppingListItemDoc extends Document {
+  userId: mongoose.Types.ObjectId;
+  familyId: mongoose.Types.ObjectId;
+  name: string;
+  category: string;
+  quantity: string;
+  estimatedPrice: number | null;
+  barcode: string | null;
+  notes: string | null;
+  checked: boolean;
+  createdAt: Date;
+}
+
+const ShoppingListItemSchema = new Schema<IShoppingListItemDoc>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    familyId: { type: Schema.Types.ObjectId, ref: 'Family', required: true, index: true },
+    name: { type: String, required: true, trim: true, maxlength: 200 },
+    category: { type: String, default: 'Uncategorized', trim: true, maxlength: 120 },
+    quantity: { type: String, default: '1', trim: true, maxlength: 60 },
+    estimatedPrice: { type: Number, default: null, min: 0 },
+    barcode: { type: String, default: null, maxlength: 32 },
+    notes: { type: String, default: null, maxlength: 300 },
+    checked: { type: Boolean, default: false },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } }
+);
+
 MonthlyBudgetSchema.index({ userId: 1, familyId: 1, month: 1 }, { unique: true });
 FamilyMemberSchema.index({ userId: 1, familyId: 1 });
 PurchaseHistorySchema.index({ userId: 1, familyId: 1, purchasedAt: -1 });
+AgentMemorySchema.index({ userId: 1, familyId: 1, createdAt: -1 });
+PendingActionSchema.index({ userId: 1, familyId: 1, createdAt: -1 });
+ShoppingListItemSchema.index({ userId: 1, familyId: 1, createdAt: -1 });
 
 export const UserModel: Model<IUserDoc> =
   (mongoose.models.User as Model<IUserDoc>) || mongoose.model<IUserDoc>('User', UserSchema);
@@ -162,6 +243,18 @@ export const PurchaseHistoryModel: Model<IPurchaseHistoryDoc> =
 export const MonthlyBudgetModel: Model<IMonthlyBudgetDoc> =
   (mongoose.models.MonthlyBudget as Model<IMonthlyBudgetDoc>) ||
   mongoose.model<IMonthlyBudgetDoc>('MonthlyBudget', MonthlyBudgetSchema);
+
+export const AgentMemoryModel: Model<IAgentMemoryDoc> =
+  (mongoose.models.AgentMemory as Model<IAgentMemoryDoc>) ||
+  mongoose.model<IAgentMemoryDoc>('AgentMemory', AgentMemorySchema);
+
+export const PendingActionModel: Model<IPendingActionDoc> =
+  (mongoose.models.PendingAction as Model<IPendingActionDoc>) ||
+  mongoose.model<IPendingActionDoc>('PendingAction', PendingActionSchema);
+
+export const ShoppingListItemModel: Model<IShoppingListItemDoc> =
+  (mongoose.models.ShoppingListItem as Model<IShoppingListItemDoc>) ||
+  mongoose.model<IShoppingListItemDoc>('ShoppingListItem', ShoppingListItemSchema);
 
 /**
  * Validation schema / types for manual food intelligence requests.

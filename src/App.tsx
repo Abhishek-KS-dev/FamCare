@@ -11,7 +11,6 @@ import {
   ClipboardCheck,
   FileSearch,
   LayoutDashboard,
-  Leaf,
   LogOut,
   Menu,
   MoreHorizontal,

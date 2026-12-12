@@ -5,6 +5,7 @@
  * Used by `server/routes/api.ts` and `server/services/foodIntelligenceAgent.ts`.
  */
 import type { ProductData, ProductNutriments } from '../types.ts';
+import { computeMissingFields, reconcileSaltSodium } from '../utils/productPayload.ts';
 
 const OFF_BASE_URL = 'https://world.openfoodfacts.org';
 const OFF_USER_AGENT = 'FamCare-Academic-Project/1.0 (+https://world.openfoodfacts.org)';
@@ -100,15 +101,6 @@ export function normalizeOpenFoodFactsProduct(raw: RawOffProduct, fallbackBarcod
     }
   }
 
-  let sodium = parseFiniteNum(n['sodium_100g']);
-  let salt = parseFiniteNum(n['salt_100g']);
-  // Convert between salt and sodium using the standard dietary ratio (salt = sodium * 2.5)
-  if (sodium === null && salt !== null) {
-    sodium = Math.round((salt / 2.5) * 1000) / 1000;
-  } else if (salt === null && sodium !== null) {
-    salt = Math.round(sodium * 2.5 * 1000) / 1000;
-  }
-
   const nutriments: ProductNutriments = {
     energyKcal,
     carbohydrates: parseFiniteNum(n['carbohydrates_100g']),
@@ -116,10 +108,11 @@ export function normalizeOpenFoodFactsProduct(raw: RawOffProduct, fallbackBarcod
     protein: parseFiniteNum(n['proteins_100g']),
     fat: parseFiniteNum(n['fat_100g']),
     saturatedFat: parseFiniteNum(n['saturated-fat_100g']),
-    sodium,
-    salt,
+    sodium: parseFiniteNum(n['sodium_100g']),
+    salt: parseFiniteNum(n['salt_100g']),
     fiber: parseFiniteNum(n['fiber_100g']),
   };
+  reconcileSaltSodium(nutriments);
 
   const barcode = (raw.code || fallbackBarcode || '').trim() || null;
   const name = (raw.product_name_en || raw.product_name || '').trim() || 'Unnamed Product';
@@ -156,19 +149,14 @@ export function normalizeOpenFoodFactsProduct(raw: RawOffProduct, fallbackBarcod
   const rawGrade = (raw.nutriscore_grade || raw.nutrition_grades || '').trim().toLowerCase();
   const nutriScore = ['a', 'b', 'c', 'd', 'e'].includes(rawGrade) ? rawGrade.toUpperCase() : null;
 
+  const baseMissing = computeMissingFields(nutriments, Boolean(ingredientsText), brand, 'open_food_facts');
+  const nutrientMissing = baseMissing.filter((f) => f !== 'Brand' && f !== 'Ingredients List');
   const missingFields: string[] = [];
   if (!name || name === 'Unnamed Product') missingFields.push('Product Name');
   if (!brand) missingFields.push('Brand');
   if (!ingredientsText) missingFields.push('Ingredients List');
   if (allergensSet.size === 0) missingFields.push('Declared Allergens');
-  if (nutriments.energyKcal === null) missingFields.push('Energy (kcal)');
-  if (nutriments.sugars === null) missingFields.push('Sugars');
-  if (nutriments.protein === null) missingFields.push('Protein');
-  if (nutriments.fat === null) missingFields.push('Total Fat');
-  if (nutriments.saturatedFat === null) missingFields.push('Saturated Fat');
-  if (nutriments.carbohydrates === null) missingFields.push('Carbohydrates');
-  if (nutriments.sodium === null) missingFields.push('Sodium');
-  if (nutriments.fiber === null) missingFields.push('Fiber');
+  missingFields.push(...nutrientMissing);
   if (!nutriScore) missingFields.push('Nutri-Score');
 
   return {

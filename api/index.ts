@@ -5,7 +5,7 @@
  */
 import express from 'express';
 import type { Request, Response } from 'express';
-import { initializeDatabase, getStorageStatus } from '../server/db/store.ts';
+import { initializeDatabase } from '../server/db/store.ts';
 import { getJwtSecret } from '../server/middleware/auth.ts';
 import { apiRouter } from '../server/routes/api.ts';
 import { securityHeaders } from '../server/middleware/security.ts';

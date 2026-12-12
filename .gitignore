@@ -11,3 +11,4 @@ coverage/
 .nutritrack-local-db.json
 .vscode/
 *.zip
+docs/

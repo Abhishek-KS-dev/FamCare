@@ -1,3 +1,8 @@
+/**
+ * Local Node/Express development and production server entry point.
+ * Started via `npm run dev` or `npm start`; serves `/api` routes and Vite/static client assets.
+ * Depends on Express, `server/db/store.ts`, `server/routes/api.ts`, and env security checks.
+ */
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';

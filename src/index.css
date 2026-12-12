@@ -2,8 +2,8 @@
 
 @theme {
   /* Typography */
-  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Noto Sans Malayalam", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", "Noto Sans Malayalam", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
   /* Fresh Health-Focused Green / Teal Primary */

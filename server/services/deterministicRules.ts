@@ -531,7 +531,7 @@ for (const allergy of member.allergies) {
       ruleTriggered: allergy,
       matchedEvidence: evidenceSource,
       explanation:
-        `Potential allergy conflict with registered allergy "${allergy}". ${evidenceSource}.`,
+        `Contains "${allergy}". ${evidenceSource}.`,
     });
   }
 }
@@ -594,7 +594,7 @@ for (const allergy of member.allergies) {
           severity: 'moderate',
           ruleTriggered: pref,
           matchedEvidence: `Sugars: ${n.sugars}g / 100g`,
-          explanation: `Sugar content (${n.sugars}g per 100g) exceeds the low-sugar preference threshold (<= 12.5g/100g).`,
+          explanation: `Sugar content exceeds the low-sugar preference threshold.`,
         });
       }
     } else if (p.includes('low-sodium') || p.includes('low sodium') || p.includes('low-salt') || p.includes('low salt')) {
@@ -606,7 +606,7 @@ for (const allergy of member.allergies) {
           severity: 'moderate',
           ruleTriggered: pref,
           matchedEvidence: `Sodium: ${n.sodium}g / 100g`,
-          explanation: `Sodium content (${n.sodium}g per 100g) exceeds the low-sodium preference threshold (<= 0.4g/100g).`,
+          explanation: `Sodium content exceeds the low-sodium preference threshold.`,
         });
       }
     } else if (p.includes('low-fat') || p.includes('low fat')) {
@@ -618,7 +618,7 @@ for (const allergy of member.allergies) {
           severity: 'moderate',
           ruleTriggered: pref,
           matchedEvidence: `Total Fat: ${n.fat}g / 100g`,
-          explanation: `Total fat (${n.fat}g per 100g) exceeds the low-fat preference threshold (<= 10g/100g).`,
+          explanation: `Total fat exceeds the low-fat preference threshold.`,
         });
       }
     } else if (p.includes('low-calorie') || p.includes('low calorie')) {
@@ -630,7 +630,7 @@ for (const allergy of member.allergies) {
           severity: 'moderate',
           ruleTriggered: pref,
           matchedEvidence: `Energy: ${n.energyKcal} kcal / 100g`,
-          explanation: `Energy (${n.energyKcal} kcal per 100g) exceeds the low-calorie preference threshold (<= 250 kcal/100g).`,
+          explanation: `Energy (${n.energyKcal} Calorie exceeds the low-calorie preference threshold.`,
         });
       }
     } else if (p.includes('high-protein') || p.includes('high protein')) {

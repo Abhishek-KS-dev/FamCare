@@ -9,7 +9,6 @@ import {
   ArrowRight,
   CheckCircle2,
   KeyRound,
-  Leaf,
   Loader2,
   Lock,
   Mail,

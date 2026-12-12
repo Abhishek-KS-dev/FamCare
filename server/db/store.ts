@@ -8,17 +8,26 @@ import fs from 'fs';
 import path from 'path';
 import mongoose from 'mongoose';
 import {
+  AgentMemoryModel,
   FamilyMemberModel,
   FamilyModel,
   MonthlyBudgetModel,
+  PendingActionModel,
   PurchaseHistoryModel,
+  ShoppingListItemModel,
   UserModel,
 } from '../models/schemas.ts';
 import type {
+  AgentMemoryKind,
+  AgentMemoryRecord,
   FamilyMemberRecord,
   FamilyRecord,
   MonthlyBudgetRecord,
+  PendingActionRecord,
+  PendingActionStatus,
+  PendingActionType,
   PurchaseRecord,
+  ShoppingListItemRecord,
   UserRecord,
 } from '../types.ts';
 
@@ -28,6 +37,9 @@ interface LocalDatabaseFile {
   familyMembers: FamilyMemberRecord[];
   purchases: PurchaseRecord[];
   monthlyBudgets: MonthlyBudgetRecord[];
+  agentMemories: AgentMemoryRecord[];
+  pendingActions: PendingActionRecord[];
+  shoppingList: ShoppingListItemRecord[];
 }
 
 const DATA_FILE_PATH = path.resolve(process.cwd(), '.nutritrack-local-db.json');
@@ -54,7 +66,7 @@ function newObjectIdHex(): string {
 function readLocalFile(): LocalDatabaseFile {
   try {
     if (!fs.existsSync(DATA_FILE_PATH)) {
-      return { users: [], families: [], familyMembers: [], purchases: [], monthlyBudgets: [] };
+      return { users: [], families: [], familyMembers: [], purchases: [], monthlyBudgets: [], agentMemories: [], pendingActions: [], shoppingList: [] };
     }
     const raw = fs.readFileSync(DATA_FILE_PATH, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<LocalDatabaseFile>;
@@ -64,9 +76,12 @@ function readLocalFile(): LocalDatabaseFile {
       familyMembers: Array.isArray(parsed.familyMembers) ? parsed.familyMembers : [],
       purchases: Array.isArray(parsed.purchases) ? parsed.purchases : [],
       monthlyBudgets: Array.isArray(parsed.monthlyBudgets) ? parsed.monthlyBudgets : [],
+      agentMemories: Array.isArray(parsed.agentMemories) ? parsed.agentMemories : [],
+      pendingActions: Array.isArray(parsed.pendingActions) ? parsed.pendingActions : [],
+      shoppingList: Array.isArray(parsed.shoppingList) ? parsed.shoppingList : [],
     };
   } catch {
-    return { users: [], families: [], familyMembers: [], purchases: [], monthlyBudgets: [] };
+    return { users: [], families: [], familyMembers: [], purchases: [], monthlyBudgets: [], agentMemories: [], pendingActions: [], shoppingList: [] };
   }
 }
 
@@ -175,6 +190,184 @@ function mapUserDoc(doc: {
     tokenVersion: typeof doc.tokenVersion === 'number' && Number.isFinite(doc.tokenVersion) ? doc.tokenVersion : 0,
     createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : String(doc.createdAt),
     updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : String(doc.updatedAt),
+  };
+}
+
+function mapFamilyDoc(d: {
+  _id: unknown;
+  userId: unknown;
+  name: string;
+  createdAt: Date;
+  updatedAt: Date;
+}): FamilyRecord {
+  return {
+    id: String(d._id),
+    userId: String(d.userId),
+    name: d.name,
+    createdAt: d.createdAt.toISOString(),
+    updatedAt: d.updatedAt.toISOString(),
+  };
+}
+
+function mapFamilyMemberDoc(d: {
+  _id: unknown;
+  familyId: unknown;
+  userId: unknown;
+  name: string;
+  age?: number | null;
+  allergies?: string[];
+  dietaryRestrictions?: string[];
+  foodsToAvoid?: string[];
+  nutritionalPreferences?: string[];
+  createdAt: Date;
+  updatedAt: Date;
+}): FamilyMemberRecord {
+  return {
+    id: String(d._id),
+    familyId: String(d.familyId),
+    userId: String(d.userId),
+    name: d.name,
+    age: d.age ?? null,
+    allergies: d.allergies ?? [],
+    dietaryRestrictions: d.dietaryRestrictions ?? [],
+    foodsToAvoid: d.foodsToAvoid ?? [],
+    nutritionalPreferences: d.nutritionalPreferences ?? [],
+    createdAt: d.createdAt.toISOString(),
+    updatedAt: d.updatedAt.toISOString(),
+  };
+}
+
+function mapPurchaseDoc(d: {
+  _id: unknown;
+  userId: unknown;
+  familyId: unknown;
+  familyMemberId?: unknown;
+  familyMemberName?: string | null;
+  barcode?: string | null;
+  productName: string;
+  brand?: string | null;
+  category?: string;
+  source: PurchaseRecord['source'];
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  nutriScore?: string | null;
+  purchasedAt: Date;
+  createdAt: Date;
+}): PurchaseRecord {
+  return {
+    id: String(d._id),
+    userId: String(d.userId),
+    familyId: String(d.familyId),
+    familyMemberId: d.familyMemberId ? String(d.familyMemberId) : null,
+    familyMemberName: d.familyMemberName ?? null,
+    barcode: d.barcode ?? null,
+    productName: d.productName,
+    brand: d.brand ?? null,
+    category: d.category || 'Uncategorized',
+    source: d.source,
+    quantity: d.quantity,
+    unitPrice: d.unitPrice,
+    totalPrice: d.totalPrice,
+    nutriScore: d.nutriScore ?? null,
+    purchasedAt: d.purchasedAt.toISOString(),
+    createdAt: d.createdAt.toISOString(),
+  };
+}
+
+function mapBudgetDoc(d: {
+  _id: unknown;
+  userId: unknown;
+  familyId: unknown;
+  month: string;
+  budgetLimit: number;
+  currency?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}): MonthlyBudgetRecord {
+  return {
+    id: String(d._id),
+    userId: String(d.userId),
+    familyId: String(d.familyId),
+    month: d.month,
+    budgetLimit: d.budgetLimit,
+    currency: d.currency || 'USD',
+    createdAt: d.createdAt.toISOString(),
+    updatedAt: d.updatedAt.toISOString(),
+  };
+}
+
+function mapAgentMemoryDoc(d: {
+  _id: unknown;
+  userId: unknown;
+  familyId: unknown;
+  kind: AgentMemoryKind;
+  content: string;
+  productRef?: string | null;
+  createdAt: Date;
+}): AgentMemoryRecord {
+  return {
+    id: String(d._id),
+    userId: String(d.userId),
+    familyId: String(d.familyId),
+    kind: d.kind,
+    content: d.content,
+    productRef: d.productRef ?? null,
+    createdAt: d.createdAt.toISOString(),
+  };
+}
+
+function mapPendingActionDoc(d: {
+  _id: unknown;
+  userId: unknown;
+  familyId: unknown;
+  type: PendingActionType;
+  status: PendingActionStatus;
+  title: string;
+  description: string;
+  payload?: Record<string, unknown>;
+  createdAt: Date;
+  resolvedAt?: Date | null;
+}): PendingActionRecord {
+  return {
+    id: String(d._id),
+    userId: String(d.userId),
+    familyId: String(d.familyId),
+    type: d.type,
+    status: d.status,
+    title: d.title,
+    description: d.description,
+    payload: (d.payload && typeof d.payload === 'object' ? d.payload : {}) as Record<string, unknown>,
+    createdAt: d.createdAt.toISOString(),
+    resolvedAt: d.resolvedAt ? d.resolvedAt.toISOString() : null,
+  };
+}
+
+function mapShoppingListItemDoc(d: {
+  _id: unknown;
+  userId: unknown;
+  familyId: unknown;
+  name: string;
+  category?: string;
+  quantity?: string;
+  estimatedPrice?: number | null;
+  barcode?: string | null;
+  notes?: string | null;
+  checked?: boolean;
+  createdAt: Date;
+}): ShoppingListItemRecord {
+  return {
+    id: String(d._id),
+    userId: String(d.userId),
+    familyId: String(d.familyId),
+    name: d.name,
+    category: d.category || 'Uncategorized',
+    quantity: d.quantity || '1',
+    estimatedPrice: d.estimatedPrice ?? null,
+    barcode: d.barcode ?? null,
+    notes: d.notes ?? null,
+    checked: Boolean(d.checked),
+    createdAt: d.createdAt.toISOString(),
   };
 }
 
@@ -369,13 +562,7 @@ export const db = {
       if (!isValidObjectId(userId)) return [];
       if (storageMode === 'mongodb') {
         const docs = await FamilyModel.find({ userId }).sort({ createdAt: 1 }).lean();
-        return docs.map((d) => ({
-          id: String(d._id),
-          userId: String(d.userId),
-          name: d.name,
-          createdAt: d.createdAt.toISOString(),
-          updatedAt: d.updatedAt.toISOString(),
-        }));
+        return docs.map(mapFamilyDoc);
       }
       const data = readLocalFile();
       return data.families.filter((f) => f.userId === userId);
@@ -392,14 +579,7 @@ export const db = {
       if (!isValidObjectId(id) || !isValidObjectId(userId)) return null;
       if (storageMode === 'mongodb') {
         const d = await FamilyModel.findOne({ _id: id, userId }).lean();
-        if (!d) return null;
-        return {
-          id: String(d._id),
-          userId: String(d.userId),
-          name: d.name,
-          createdAt: d.createdAt.toISOString(),
-          updatedAt: d.updatedAt.toISOString(),
-        };
+        return d ? mapFamilyDoc(d) : null;
       }
       const data = readLocalFile();
       return data.families.find((f) => f.id === id && f.userId === userId) ?? null;
@@ -415,13 +595,7 @@ export const db = {
     async create(userId: string, name: string): Promise<FamilyRecord> {
       if (storageMode === 'mongodb') {
         const d = await FamilyModel.create({ userId, name: name.trim() });
-        return {
-          id: String(d._id),
-          userId: String(d.userId),
-          name: d.name,
-          createdAt: d.createdAt.toISOString(),
-          updatedAt: d.updatedAt.toISOString(),
-        };
+        return mapFamilyDoc(d);
       }
       const data = readLocalFile();
       const now = new Date().toISOString();
@@ -453,14 +627,7 @@ export const db = {
           { $set: { name: name.trim() } },
           { new: true }
         ).lean();
-        if (!d) return null;
-        return {
-          id: String(d._id),
-          userId: String(d.userId),
-          name: d.name,
-          createdAt: d.createdAt.toISOString(),
-          updatedAt: d.updatedAt.toISOString(),
-        };
+        return d ? mapFamilyDoc(d) : null;
       }
       const data = readLocalFile();
       const idx = data.families.findIndex((f) => f.id === id && f.userId === userId);
@@ -483,9 +650,12 @@ export const db = {
         const res = await FamilyModel.deleteOne({ _id: id, userId });
         if (res.deletedCount > 0) {
           await FamilyMemberModel.deleteMany({ familyId: id, userId });
-          // Cascade: do not orphan purchase history or budgets (DATA-01).
+          // Cascade: do not orphan purchase history, budgets, or agent memories (DATA-01).
           await PurchaseHistoryModel.deleteMany({ familyId: id, userId });
           await MonthlyBudgetModel.deleteMany({ familyId: id, userId });
+          await AgentMemoryModel.deleteMany({ familyId: id, userId });
+          await PendingActionModel.deleteMany({ familyId: id, userId });
+          await ShoppingListItemModel.deleteMany({ familyId: id, userId });
           return true;
         }
         return false;
@@ -497,6 +667,9 @@ export const db = {
       data.familyMembers = data.familyMembers.filter((m) => !(m.familyId === id && m.userId === userId));
       data.purchases = data.purchases.filter((p) => !(p.familyId === id && p.userId === userId));
       data.monthlyBudgets = data.monthlyBudgets.filter((b) => !(b.familyId === id && b.userId === userId));
+      data.agentMemories = data.agentMemories.filter((m) => !(m.familyId === id && m.userId === userId));
+      data.pendingActions = data.pendingActions.filter((a) => !(a.familyId === id && a.userId === userId));
+      data.shoppingList = data.shoppingList.filter((s) => !(s.familyId === id && s.userId === userId));
       writeLocalFile(data);
       return true;
     },
@@ -516,19 +689,7 @@ export const db = {
         const filter: Record<string, string> = { userId };
         if (familyId && isValidObjectId(familyId)) filter.familyId = familyId;
         const docs = await FamilyMemberModel.find(filter).sort({ createdAt: 1 }).lean();
-        return docs.map((d) => ({
-          id: String(d._id),
-          familyId: String(d.familyId),
-          userId: String(d.userId),
-          name: d.name,
-          age: d.age ?? null,
-          allergies: d.allergies ?? [],
-          dietaryRestrictions: d.dietaryRestrictions ?? [],
-          foodsToAvoid: d.foodsToAvoid ?? [],
-          nutritionalPreferences: d.nutritionalPreferences ?? [],
-          createdAt: d.createdAt.toISOString(),
-          updatedAt: d.updatedAt.toISOString(),
-        }));
+        return docs.map(mapFamilyMemberDoc);
       }
       const data = readLocalFile();
       return data.familyMembers.filter(
@@ -547,20 +708,7 @@ export const db = {
       if (!isValidObjectId(id) || !isValidObjectId(userId)) return null;
       if (storageMode === 'mongodb') {
         const d = await FamilyMemberModel.findOne({ _id: id, userId }).lean();
-        if (!d) return null;
-        return {
-          id: String(d._id),
-          familyId: String(d.familyId),
-          userId: String(d.userId),
-          name: d.name,
-          age: d.age ?? null,
-          allergies: d.allergies ?? [],
-          dietaryRestrictions: d.dietaryRestrictions ?? [],
-          foodsToAvoid: d.foodsToAvoid ?? [],
-          nutritionalPreferences: d.nutritionalPreferences ?? [],
-          createdAt: d.createdAt.toISOString(),
-          updatedAt: d.updatedAt.toISOString(),
-        };
+        return d ? mapFamilyMemberDoc(d) : null;
       }
       const data = readLocalFile();
       return data.familyMembers.find((m) => m.id === id && m.userId === userId) ?? null;
@@ -575,19 +723,7 @@ export const db = {
     async create(input: Omit<FamilyMemberRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<FamilyMemberRecord> {
       if (storageMode === 'mongodb') {
         const d = await FamilyMemberModel.create(input);
-        return {
-          id: String(d._id),
-          familyId: String(d.familyId),
-          userId: String(d.userId),
-          name: d.name,
-          age: d.age ?? null,
-          allergies: d.allergies ?? [],
-          dietaryRestrictions: d.dietaryRestrictions ?? [],
-          foodsToAvoid: d.foodsToAvoid ?? [],
-          nutritionalPreferences: d.nutritionalPreferences ?? [],
-          createdAt: d.createdAt.toISOString(),
-          updatedAt: d.updatedAt.toISOString(),
-        };
+        return mapFamilyMemberDoc(d);
       }
       const data = readLocalFile();
       const now = new Date().toISOString();
@@ -622,20 +758,7 @@ export const db = {
           { $set: updates },
           { new: true }
         ).lean();
-        if (!d) return null;
-        return {
-          id: String(d._id),
-          familyId: String(d.familyId),
-          userId: String(d.userId),
-          name: d.name,
-          age: d.age ?? null,
-          allergies: d.allergies ?? [],
-          dietaryRestrictions: d.dietaryRestrictions ?? [],
-          foodsToAvoid: d.foodsToAvoid ?? [],
-          nutritionalPreferences: d.nutritionalPreferences ?? [],
-          createdAt: d.createdAt.toISOString(),
-          updatedAt: d.updatedAt.toISOString(),
-        };
+        return d ? mapFamilyMemberDoc(d) : null;
       }
       const data = readLocalFile();
       const idx = data.familyMembers.findIndex((m) => m.id === id && m.userId === userId);
@@ -685,24 +808,7 @@ export const db = {
         const filter: Record<string, string> = { userId };
         if (familyId && isValidObjectId(familyId)) filter.familyId = familyId;
         const docs = await PurchaseHistoryModel.find(filter).sort({ purchasedAt: -1 }).lean();
-        return docs.map((d) => ({
-          id: String(d._id),
-          userId: String(d.userId),
-          familyId: String(d.familyId),
-          familyMemberId: d.familyMemberId ? String(d.familyMemberId) : null,
-          familyMemberName: d.familyMemberName ?? null,
-          barcode: d.barcode ?? null,
-          productName: d.productName,
-          brand: d.brand ?? null,
-          category: d.category || 'Uncategorized',
-          source: d.source,
-          quantity: d.quantity,
-          unitPrice: d.unitPrice,
-          totalPrice: d.totalPrice,
-          nutriScore: d.nutriScore ?? null,
-          purchasedAt: d.purchasedAt.toISOString(),
-          createdAt: d.createdAt.toISOString(),
-        }));
+        return docs.map(mapPurchaseDoc);
       }
       const data = readLocalFile();
       return data.purchases
@@ -722,24 +828,7 @@ export const db = {
           ...input,
           purchasedAt: new Date(input.purchasedAt),
         });
-        return {
-          id: String(d._id),
-          userId: String(d.userId),
-          familyId: String(d.familyId),
-          familyMemberId: d.familyMemberId ? String(d.familyMemberId) : null,
-          familyMemberName: d.familyMemberName ?? null,
-          barcode: d.barcode ?? null,
-          productName: d.productName,
-          brand: d.brand ?? null,
-          category: d.category || 'Uncategorized',
-          source: d.source,
-          quantity: d.quantity,
-          unitPrice: d.unitPrice,
-          totalPrice: d.totalPrice,
-          nutriScore: d.nutriScore ?? null,
-          purchasedAt: d.purchasedAt.toISOString(),
-          createdAt: d.createdAt.toISOString(),
-        };
+        return mapPurchaseDoc(d);
       }
       const data = readLocalFile();
       const rec: PurchaseRecord = {
@@ -788,16 +877,7 @@ export const db = {
         const filter: Record<string, string> = { userId };
         if (familyId && isValidObjectId(familyId)) filter.familyId = familyId;
         const docs = await MonthlyBudgetModel.find(filter).sort({ month: -1 }).lean();
-        return docs.map((d) => ({
-          id: String(d._id),
-          userId: String(d.userId),
-          familyId: String(d.familyId),
-          month: d.month,
-          budgetLimit: d.budgetLimit,
-          currency: d.currency || 'USD',
-          createdAt: d.createdAt.toISOString(),
-          updatedAt: d.updatedAt.toISOString(),
-        }));
+        return docs.map(mapBudgetDoc);
       }
       const data = readLocalFile();
       return data.monthlyBudgets
@@ -824,16 +904,7 @@ export const db = {
           { $set: { budgetLimit: input.budgetLimit, currency: input.currency } },
           { upsert: true, new: true }
         ).lean();
-        return {
-          id: String(d!._id),
-          userId: String(d!.userId),
-          familyId: String(d!.familyId),
-          month: d!.month,
-          budgetLimit: d!.budgetLimit,
-          currency: d!.currency || 'USD',
-          createdAt: d!.createdAt.toISOString(),
-          updatedAt: d!.updatedAt.toISOString(),
-        };
+        return mapBudgetDoc(d!);
       }
       const data = readLocalFile();
       const now = new Date().toISOString();
@@ -863,6 +934,264 @@ export const db = {
       data.monthlyBudgets.push(rec);
       writeLocalFile(data);
       return rec;
+    },
+  },
+
+  agentMemories: {
+    /**
+     * Stores a household preference, product rejection, or note for the Food Intelligence Agent,
+     * scoped to `userId` and `familyId`.
+     *
+     * @param input - Memory owner, family ID, `kind`, `content`, and optional `productRef`.
+     * @returns Saved `AgentMemoryRecord`.
+     */
+    async create(input: {
+      userId: string;
+      familyId: string;
+      kind: AgentMemoryKind;
+      content: string;
+      productRef?: string | null;
+    }): Promise<AgentMemoryRecord> {
+      const cleanedContent = input.content.trim().slice(0, 500);
+      const cleanedRef = input.productRef ? input.productRef.trim().slice(0, 160) : null;
+      if (storageMode === 'mongodb') {
+        const d = await AgentMemoryModel.create({
+          userId: input.userId,
+          familyId: input.familyId,
+          kind: input.kind,
+          content: cleanedContent,
+          productRef: cleanedRef,
+        });
+        return mapAgentMemoryDoc(d);
+      }
+      const data = readLocalFile();
+      const rec: AgentMemoryRecord = {
+        id: newObjectIdHex(),
+        userId: input.userId,
+        familyId: input.familyId,
+        kind: input.kind,
+        content: cleanedContent,
+        productRef: cleanedRef,
+        createdAt: new Date().toISOString(),
+      };
+      data.agentMemories.push(rec);
+      writeLocalFile(data);
+      return rec;
+    },
+
+    /**
+     * Fetches household agent memories scoped strictly to `userId` and `familyId`,
+     * newest first, optionally filtered by kind or keyword substring.
+     *
+     * @param userId - Authenticated owner's user ID.
+     * @param familyId - Family group ID.
+     * @param options - Optional `query`, `kind`, and `limit` filters.
+     * @returns Array of matching `AgentMemoryRecord` entries.
+     */
+    async listByFamily(
+      userId: string,
+      familyId: string,
+      options?: { query?: string; kind?: AgentMemoryKind; limit?: number }
+    ): Promise<AgentMemoryRecord[]> {
+      if (!isValidObjectId(userId) || !isValidObjectId(familyId)) return [];
+      const limit = Math.max(1, Math.min(50, options?.limit ?? 20));
+      const keyword = options?.query?.trim().toLowerCase() || '';
+
+      let items: AgentMemoryRecord[];
+      if (storageMode === 'mongodb') {
+        const filter: Record<string, string> = { userId, familyId };
+        if (options?.kind) filter.kind = options.kind;
+        const docs = await AgentMemoryModel.find(filter)
+          .sort({ createdAt: -1 })
+          .limit(keyword ? 100 : limit)
+          .lean();
+        items = docs.map(mapAgentMemoryDoc);
+      } else {
+        const data = readLocalFile();
+        items = data.agentMemories
+          .filter(
+            (m) =>
+              m.userId === userId &&
+              m.familyId === familyId &&
+              (!options?.kind || m.kind === options.kind)
+          )
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }
+
+      if (keyword) {
+        items = items.filter(
+          (m) =>
+            m.content.toLowerCase().includes(keyword) ||
+            (m.productRef && m.productRef.toLowerCase().includes(keyword))
+        );
+      }
+      return items.slice(0, limit);
+    },
+
+    /**
+     * Deletes a user-owned agent memory entry.
+     *
+     * @param id - Memory record ID.
+     * @param userId - Authenticated owner's user ID.
+     * @returns `true` if removed, otherwise `false`.
+     */
+    async deleteOwned(id: string, userId: string): Promise<boolean> {
+      if (!isValidObjectId(id) || !isValidObjectId(userId)) return false;
+      if (storageMode === 'mongodb') {
+        const res = await AgentMemoryModel.deleteOne({ _id: id, userId });
+        return res.deletedCount > 0;
+      }
+      const data = readLocalFile();
+      const before = data.agentMemories.length;
+      data.agentMemories = data.agentMemories.filter((m) => !(m.id === id && m.userId === userId));
+      if (data.agentMemories.length === before) return false;
+      writeLocalFile(data);
+      return true;
+    },
+  },
+
+  pendingActions: {
+    /**
+     * Persists a proposed write action (`log_purchase` or `add_to_shopping_list`) with
+     * `status: 'pending'` so nothing writes user data without explicit confirmation.
+     */
+    async create(input: {
+      userId: string;
+      familyId: string;
+      type: PendingActionType;
+      title: string;
+      description: string;
+      payload: Record<string, unknown>;
+    }): Promise<PendingActionRecord> {
+      if (storageMode === 'mongodb') {
+        const d = await PendingActionModel.create({
+          userId: input.userId,
+          familyId: input.familyId,
+          type: input.type,
+          status: 'pending',
+          title: input.title.trim().slice(0, 200),
+          description: input.description.trim().slice(0, 500),
+          payload: input.payload,
+          resolvedAt: null,
+        });
+        return mapPendingActionDoc(d);
+      }
+      const data = readLocalFile();
+      const rec: PendingActionRecord = {
+        id: newObjectIdHex(),
+        userId: input.userId,
+        familyId: input.familyId,
+        type: input.type,
+        status: 'pending',
+        title: input.title.trim().slice(0, 200),
+        description: input.description.trim().slice(0, 500),
+        payload: input.payload,
+        createdAt: new Date().toISOString(),
+        resolvedAt: null,
+      };
+      data.pendingActions.push(rec);
+      writeLocalFile(data);
+      return rec;
+    },
+
+    /**
+     * Finds a pending action only if it belongs to `userId`.
+     */
+    async findOwnedById(id: string, userId: string): Promise<PendingActionRecord | null> {
+      if (!isValidObjectId(id) || !isValidObjectId(userId)) return null;
+      if (storageMode === 'mongodb') {
+        const d = await PendingActionModel.findOne({ _id: id, userId }).lean();
+        return d ? mapPendingActionDoc(d) : null;
+      }
+      const data = readLocalFile();
+      return data.pendingActions.find((a) => a.id === id && a.userId === userId) ?? null;
+    },
+
+    /**
+     * Marks a pending action as `'confirmed'` or `'rejected'` with timestamp, scoped by `userId`.
+     */
+    async resolveOwned(
+      id: string,
+      userId: string,
+      status: 'confirmed' | 'rejected'
+    ): Promise<PendingActionRecord | null> {
+      if (!isValidObjectId(id) || !isValidObjectId(userId)) return null;
+      const resolvedAt = new Date();
+      if (storageMode === 'mongodb') {
+        const d = await PendingActionModel.findOneAndUpdate(
+          { _id: id, userId, status: 'pending' },
+          { $set: { status, resolvedAt } },
+          { new: true }
+        ).lean();
+        return d ? mapPendingActionDoc(d) : null;
+      }
+      const data = readLocalFile();
+      const idx = data.pendingActions.findIndex(
+        (a) => a.id === id && a.userId === userId && a.status === 'pending'
+      );
+      if (idx === -1) return null;
+      data.pendingActions[idx] = {
+        ...data.pendingActions[idx],
+        status,
+        resolvedAt: resolvedAt.toISOString(),
+      };
+      writeLocalFile(data);
+      return data.pendingActions[idx];
+    },
+  },
+
+  shoppingList: {
+    /**
+     * Lists shopping-list items owned by a user, optionally filtered by family group.
+     */
+    async listByUser(userId: string, familyId?: string): Promise<ShoppingListItemRecord[]> {
+      if (!isValidObjectId(userId)) return [];
+      if (storageMode === 'mongodb') {
+        const filter: Record<string, string> = { userId };
+        if (familyId && isValidObjectId(familyId)) filter.familyId = familyId;
+        const docs = await ShoppingListItemModel.find(filter).sort({ createdAt: -1 }).lean();
+        return docs.map(mapShoppingListItemDoc);
+      }
+      const data = readLocalFile();
+      return data.shoppingList
+        .filter((s) => s.userId === userId && (!familyId || s.familyId === familyId))
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    },
+
+    /**
+     * Adds an item to the household shopping list (called only after user confirmation).
+     */
+    async create(input: Omit<ShoppingListItemRecord, 'id' | 'createdAt'>): Promise<ShoppingListItemRecord> {
+      if (storageMode === 'mongodb') {
+        const d = await ShoppingListItemModel.create(input);
+        return mapShoppingListItemDoc(d);
+      }
+      const data = readLocalFile();
+      const rec: ShoppingListItemRecord = {
+        ...input,
+        id: newObjectIdHex(),
+        createdAt: new Date().toISOString(),
+      };
+      data.shoppingList.push(rec);
+      writeLocalFile(data);
+      return rec;
+    },
+
+    /**
+     * Deletes a user-owned shopping list item.
+     */
+    async deleteOwned(id: string, userId: string): Promise<boolean> {
+      if (!isValidObjectId(id) || !isValidObjectId(userId)) return false;
+      if (storageMode === 'mongodb') {
+        const res = await ShoppingListItemModel.deleteOne({ _id: id, userId });
+        return res.deletedCount > 0;
+      }
+      const data = readLocalFile();
+      const before = data.shoppingList.length;
+      data.shoppingList = data.shoppingList.filter((s) => !(s.id === id && s.userId === userId));
+      if (data.shoppingList.length === before) return false;
+      writeLocalFile(data);
+      return true;
     },
   },
 };
